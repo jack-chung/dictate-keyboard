@@ -82,9 +82,14 @@ private sandbox silently.
 
 ## Durable knowledge
 
-Main holds authoritative project instructions, context, approved decisions and release
-plans; there is no permanent planner branch. Before planning or release recommendations,
-refresh current main and relevant feature refs and read the shared GitHub backlog.
+Main holds authoritative project instructions, context and approved design decisions.
+GitHub Issues owns live work; the planned GitHub Project supplies overview/order/status
+and milestones group owner-agreed release scope. ROADMAP is a short navigation guide,
+not a second task database. There is no permanent planner branch.
+Before planning or release recommendations,
+refresh current main and relevant feature refs and read the shared GitHub backlog,
+milestones and Project when available. Read [planning workflow](docs/planning/README.md)
+for current configuration and any access blocker.
 Do not switch another agent's branch or overwrite unrelated work to obtain current
 docs; read remote refs or use a separate worktree. Note any inability to refresh.
 Older branches/sessions may have stale instructions; compare with current main and
@@ -133,8 +138,25 @@ Documentation ownership and branches:
   or issues. Other sessions may log issues when authorized, without modifying main or
   the planner's branch. The coordinator assesses all proposed documentation changes.
 
-Keep ROADMAP concise: release goals, dependencies and issue links. Detailed task status
-lives in Issues; `docs/bugs/` reports may remain supporting evidence or intake drafts,
+Owner-approved planning transition (2026-12-03): use the type/kind/priority and workflow
+contract in docs/planning/README.md. Ideas, model evaluations, decisions and non-coding
+release work belong in Issues too. Planning disposition does not grant execution authority.
+Use exactly one kind label in addition to the required bug/enhancement type. Keep owner
+priority labels as the only priority system. While Project access is blocked, use one
+planning label and one status label per issue; replace these with Project fields only
+after verified migration. Mark outstanding owner actions with `needs: owner`.
+
+Acceptance and artifact/distribution issues are first-class milestone work and can span
+sessions. Pin exact candidate hashes, log Pending/Passed/Failed/Blocked outcomes and
+retain evidence dates. Do not close them automatically on code merge or equate milestone
+percentages with device success/publication. Close milestones only after agreed release
+gates, or explicit owner scope changes. Decisions need recorded owner choices; consequential
+execution (visibility, license, publication) remains separately authorized. Keep sensitive
+discussion and data out of public issues.
+
+Keep ROADMAP concise: navigation, provisional order until the Project stores it, and
+issue/milestone/evidence links. Detailed task status lives in Issues;
+`docs/bugs/` reports may remain supporting evidence or intake drafts,
 but must link to an issue once created rather than maintain a competing status record.
 Refresh branches against current main before final review using authorized Git
 operations; report divergence/conflicts without rewriting history silently. Reconcile
@@ -142,7 +164,8 @@ both textual conflicts and semantic contradictions using approved decisions, cur
 source and test evidence, and current issue status. Never blindly select one side.
 
 Update this file only for stable policy; PROJECT_CONTEXT for enduring architecture;
-ROADMAP for status, priority and acceptance evidence; decision records for substantial
+ROADMAP for navigation, Issues/Project/milestones for live planning and release tasks;
+decision records for substantial
 approved design changes. Keep historical rationale, source/commit references and
 verification limits discoverable. Avoid transcript/log dumps, duplicate guidance and
 secret content. Review the full diff and check for secrets before committing docs.

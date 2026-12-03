@@ -2,8 +2,9 @@
 
 This guide retains the implementation-stage findings and validation recorded on
 2026-10-18. Its unsigned/key-unavailable observations refer to those builds. The
-owner later reported separately prepared production-signed APKs; their current
-availability and verification status are tracked in [ROADMAP.md](ROADMAP.md).
+owner later reported separately prepared production-signed APKs; their
+historical evidence is retained in the [release record](releases/6.4.0-jack.1-evidence.md).
+Live acceptance/distribution work is linked from [ROADMAP.md](ROADMAP.md).
 See [AGENTS.md](../AGENTS.md) for current authorization and signing policy.
 
 This change adds an `identity` flavor dimension to `:wear`, matching the phone's

@@ -50,7 +50,7 @@ Source and ancestry rechecked at `99805943618077059d95204f34407cfb7f8e92ed`:
 - Wear and capability keep rule: `99805943618077059d95204f34407cfb7f8e92ed`.
 - Implementation/source maps: [phone guide](../custom-application.md) and
   [Wear guide](../custom-wear-companion.md).
-- Current artifact and device evidence: [roadmap](../ROADMAP.md).
+- Historical artifact/device evidence: [release record](../releases/6.4.0-jack.1-evidence.md); live tasks: [planning](../ROADMAP.md).
 
 Final signed APKs and installed original-ID certificate were not inspected during
 onboarding. Real pairing and migration remain open acceptance questions.

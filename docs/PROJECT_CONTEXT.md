@@ -5,13 +5,17 @@
 This knowledge base was established from the owner's master handoff on 2026-10-20.
 The owner is the decision maker; the primary Codex planner coordinates discussion,
 implementation and independent review. See [AGENTS.md](../AGENTS.md) for policy and
-[ROADMAP.md](ROADMAP.md) for changing status and acceptance evidence.
+[ROADMAP.md](ROADMAP.md) for links to live planning and release evidence.
 
 **Owner-approved workflow (2026-10-21).** Main holds authoritative repository docs;
 the coordinator uses short-lived documentation branches, and assigned implementers
 update related docs on their implementation branches. Reviewers remain read-only.
-GitHub Issues is the shared cross-session backlog; ROADMAP links issues and captures
-release-level planning. Issue logging does not approve implementation. Bug reports in
+GitHub Issues is the shared cross-session backlog for features, bugs, ideas, evaluations,
+decisions and release work. Under the owner-approved 2026-12-03 transition, one GitHub
+Project is intended to supply planning views/status/order and milestones group release
+scope. Project creation is currently blocked by integration permissions; temporary
+workflow labels and issue filters provide the working UI. See [planning workflow](planning/README.md).
+ROADMAP is the short navigation guide. Issue logging does not approve implementation. Bug reports in
 the repository retain historical supporting evidence; linked issues own current task
 status. The Wear handoff intake was migrated to issue #1 on 2026-10-21; see ROADMAP
 for its link. Branch updates require review for semantic as well as textual conflicts.
@@ -223,7 +227,7 @@ available, verify actual signatures, and do not generate or silently substitute 
 
 **Historical report.** A later release-preparation task signed both custom APKs and
 verified matching fingerprints. Those artifacts are absent locally during onboarding.
-Expected public certificate/hash/size evidence is in [ROADMAP](ROADMAP.md#release-1-artifact-record).
+Expected public certificate/hash/size evidence is in [historical release evidence](releases/6.4.0-jack.1-evidence.md#release-1-artifact-record).
 The original-ID installed certificate was not independently inspected; no completed
 comparison with that installation is claimed.
 
@@ -277,4 +281,4 @@ consider in later scope discussions, not authorization to repair them now.
 
 Tests, live provider behavior, final APK metadata/signatures, device acceptance, backup
 migration, broader ASR quality, current quotas and installed certificate comparison all
-need their own evidence. The [roadmap](ROADMAP.md) records the immediate blockers.
+need their own evidence. The [planning entry point](ROADMAP.md) links live tasks and the historical evidence record.

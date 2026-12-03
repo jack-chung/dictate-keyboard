@@ -132,4 +132,4 @@ increase custom versionCode and retain the existing signing identity. No code ch
 fix branch, test execution or signed build were produced by this documentation intake.
 
 Tracking: [GitHub issue #1](https://github.com/jack-chung/dictate-keyboard/issues/1).
-Planning reference: [roadmap](../ROADMAP.md#known-bugs--triage).
+Planning reference: [roadmap](../ROADMAP.md).

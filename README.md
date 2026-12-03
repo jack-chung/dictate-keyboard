@@ -1,3 +1,7 @@
+**Dictate Custom planning:** [Roadmap and mobile browsing links](docs/ROADMAP.md) ·
+[Work backlog](https://github.com/jack-chung/dictate-keyboard/issues) ·
+[Release acceptance](https://github.com/jack-chung/dictate-keyboard/milestone/1)
+
 <div align="center">
 
 <img src="img/Icon_512x512_2_round.png" alt="Dictate Keyboard logo" width="120">
