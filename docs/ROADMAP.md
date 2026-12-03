@@ -1,11 +1,51 @@
 # Dictate Custom roadmap and release state
 
-Last updated: 2026-10-21 workflow merge and successful Wear issue migration
-(onboarding baseline: 2026-10-20).
+Last updated: 2026-12-03 issue-tracker reconciliation and reading guide.
+Release/artifact evidence below retains its original dates; it was not rerun for this update.
 This is the owner's agreed **provisional** release
 sequence. Discuss evidence-based changes before changing order or design. Completing
 one task does not authorize the next feature. See [project context](PROJECT_CONTEXT.md),
 [decision records](decisions/) and [agent policy](../AGENTS.md).
+
+## Start here
+
+**Current baseline:** Dictate Custom `6.4.0-jack.1` for phone and watch. Implementation
+is merged; device acceptance is partial and signing/artifact evidence has the limits
+recorded in [Release 1](#release-1--dictate-custom-640-jack1).
+
+**Tracked bug:** [#1 — Wear handoff after phone disconnects](https://github.com/jack-chung/dictate-keyboard/issues/1).
+At this update it is open, owner-priority low and awaiting investigation, with no release
+assignment. Read the issue for subsequent status.
+
+**Provisional future sequence:**
+
+1. [SenseVoice OpenCC](#release-2--sensevoice-opencc): offline Hong Kong Traditional conversion.
+2. [Gemini LOW thinking](#release-3--gemini-native-audio-low-thinking): native audio configuration.
+3. [Quota-aware fallback](#release-4--quota-aware-fallback): handle suitable cloud quota failures.
+4. [Transcription profiles](#release-5--transcription-profiles): reusable engine/settings choices.
+5. [Language routing](#release-6--language-based-profile-routing): choose profiles by language.
+
+No next feature is authorized for implementation. These goals have not yet been split
+into GitHub implementation issues.
+
+## Issues and roadmap: where to look
+
+- **[GitHub Issues](https://github.com/jack-chung/dictate-keyboard/issues)** owns each
+  task's scope, reproduction, investigation, progress, tests and current priority.
+  Bugs, improvements and investigations can exist there without a release assignment.
+- **This roadmap** owns the broader release goals, proposed order, dependencies and
+  release acceptance. Link task issues when created; keep detailed progress in the issue.
+- **[Decision records](decisions/)** preserve substantial approved design and rationale.
+  Approval of a design, or creation of an issue, does not authorize implementation.
+
+For example, the Wear handoff issue contains investigation and validation details;
+this roadmap records whether it is included in an agreed release. Open/closed task
+status does not by itself establish that an APK is signed, device-tested or published.
+
+From a phone, the planner chat can be the reading interface: ask for the current plan,
+open tasks or next decision. The coordinator checks these shared records and summarizes
+them here in chat; earlier chat summaries can become stale. Use the links above for
+the underlying records. The remaining sections preserve release details and dated evidence.
 
 ## Status vocabulary and current scope
 
