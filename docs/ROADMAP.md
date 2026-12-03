@@ -1,6 +1,7 @@
 # Dictate Custom roadmap and release state
 
-Last updated: 2026-10-21 bug intake (onboarding baseline: 2026-10-20).
+Last updated: 2026-10-21 workflow merge and successful Wear issue migration
+(onboarding baseline: 2026-10-20).
 This is the owner's agreed **provisional** release
 sequence. Discuss evidence-based changes before changing order or design. Completing
 one task does not authorize the next feature. See [project context](PROJECT_CONTEXT.md),
@@ -21,6 +22,11 @@ and Wear bug intake. The merge changes documentation only. Further policy update
 use a new documentation branch and require their own merge approval. No transcription
 implementation, APK distribution, installation, upstream PR, tag or release publication
 is authorized by the documentation merge.
+
+The owner subsequently approved the agent-workflow policy merge. Main was
+fast-forwarded from `e7622cdc18b8ee2e36c3586b481b13406245b12d` to
+`1df3f88bb08d33d650b01cd9a92513afd54311fc`. This makes the shared-backlog and
+documentation-ownership rules available on main; it does not authorize feature work.
 
 ## Repository baseline verified during onboarding
 
@@ -221,13 +227,21 @@ fallback policy, plus explicit Wear compatibility decisions and tests.
 ## Known bugs / triage
 
 GitHub Issues is the owner-approved shared backlog across branches and sessions.
-Keep detailed task status there and link issues here for release planning. The existing
-Wear report below has not yet been migrated to an issue; it remains the intake record
-until that migration is performed. No GitHub issue creation is claimed by this update.
+Keep detailed task status there and link issues here for release planning.
 
-| Bug | Priority | Status and next step |
+**Migration completed 2026-10-21:** after the owner enabled Issues, repository metadata
+reported `has_issues: true`; a duplicate check found no existing issues and creation of
+[Wear handoff issue #1](https://github.com/jack-chung/dictate-keyboard/issues/1) succeeded.
+Earlier attempts returned HTTP 410 while Issues was disabled; that blocker is resolved.
+
+Issue #1 owns current task status, priority and subsequent evidence. The original report
+is retained as historical supporting evidence. Migration does not authorize implementation
+or assign a release. Other candidate limitations/tweaks in PROJECT_CONTEXT still require
+triage rather than being treated as confirmed bugs or automatically scheduled fixes.
+
+| Bug / authoritative tracker | Supporting evidence | Release assignment |
 | --- | --- | --- |
-| [Wear tethered-to-standalone handoff](bugs/wear-tethered-standalone-handoff.md) | Low | Owner-reported delays/errors after phone disconnection; root cause unconfirmed. Retain proposed bounded availability/setup checks and duplicate-request protection for later investigation and scope approval. No fix implemented or release assigned. |
+| [#1 — Wear tethered-to-standalone handoff](https://github.com/jack-chung/dictate-keyboard/issues/1) | [Original intake](bugs/wear-tethered-standalone-handoff.md) | Unassigned |
 
 ## Review and release gates
 
