@@ -14,23 +14,27 @@ namespace (`net.devemperor.dictate.wear`); no application logic or protocol is f
 
 | Release variant | Application ID | App / keyboard label | Version name / code |
 | --- | --- | --- | --- |
-| Original phone | net.devemperor.dictate | Dictate / Dictate | 6.4.0 / 142 |
-| Custom phone | net.devemperor.dictate.jack | Dictate Custom / Dictate Custom | 6.4.0-jack.1 / 143 |
-| Original watch | net.devemperor.dictate | Dictate / Dictate (Wear) | 6.4.0-w4 / 100146 |
-| Custom watch | net.devemperor.dictate.jack | Dictate Custom / Dictate Custom | 6.4.0-jack.1 / 143 |
+| Original phone | net.devemperor.dictate | Dictate / Dictate | 6.5.1 / 144 |
+| Custom phone | net.devemperor.dictate.jack | Dictate Custom / Dictate Custom | 6.5.1-jack.1 / 144 |
+| Original watch | net.devemperor.dictate | Dictate / Dictate (Wear) | 6.5.1-w4 / 100148 |
+| Custom watch | net.devemperor.dictate.jack | Dictate Custom / Dictate Custom | 6.5.1-jack.1 / 144 |
 
 The original watch retains its existing Play version formula:
 `projectVersionCode + 100000 + wearRevision`, with wearRevision = 4, and its `-w4`
 name. Custom Wear uses `custom-version.properties`, without that upstream band.
 It defaults to the same `versionCode` / `versionName` as the custom phone. Optional
 `wearVersionCode` / `wearVersionName` entries override only the watch. For example,
-a watch-only release can set those to 144 / 6.4.0-jack.2 while leaving phone values
-at 143 / 6.4.0-jack.1. To release only the phone later, pin the watch's two overrides
+a watch-only release can set those to 145 / 6.5.1-jack.2 while leaving phone values
+at 144 / 6.5.1-jack.1. To release only the phone later, pin the watch's two overrides
 before changing the common values. Each installed package on each device requires
-monotonically increasing codes. No override is set for this initial release.
-The shared initial code 143 is for separate APK installation. If both form factors
+monotonically increasing codes. No override is set for this candidate.
+The shared code 144 is for separate APK installation. If both form factors
 are later uploaded to one Play listing, allocate distinct codes using the watch
 overrides; the original module already uses its separate band for that Play constraint.
+
+The custom watch overrides both app and IME labels in the default and
+Traditional Chinese (Taiwan) resources. When upstream adds a localized label,
+check custom resources for that same qualifier before release.
 
 Debug pairs use `.debug` on **both** devices; beta pairs use `.beta` on both.
 Do not pair a release phone with a debug watch. Version names/codes need not match
@@ -92,7 +96,7 @@ paired-device execution:
 3. The matching phone's listener receives that channel in its own application context.
    It keeps the phone process/CPU active, reads into a private cache file, applies the
    existing silence gate and calls PhoneTranscriber with that phone's live settings.
-   On-device phone transcription or the selected network provider/rewording remain unchanged.
+   The phone uses its own transcription and rewording settings.
 4. The phone sends progress and the transcript/error back to the source node using
    MessageClient. Named requests have separate response paths; cancellation and
    legacy fixed-path replies retain their existing behavior.
@@ -104,9 +108,9 @@ paired-device execution:
 Standalone still uses the shared `OpenAiCompatibleClient` with synced endpoint,
 API type, selected model, key, language, style prompt and timeout; optional rewording
 uses the synced chat configuration/prompts. The Groq language fix is in that same
-unchanged shared core. Definitive phone errors and phone silence do not trigger a
+shared core. Definitive phone errors and phone silence do not trigger a
 second standalone request; transport failures may fall back when credentials exist.
-No provider defaults, retries, network policy or error handling were modified.
+Both variants use the upstream provider and retry policies.
 
 The phone's existing `DictateWearScreen` install button still opens the original
 Play listing. It does not install the custom watch APK; install the custom APK on
@@ -139,17 +143,12 @@ fetches save it in private `dictate_wear_sync` SharedPreferences. Watch backup r
 disabled. Original and custom caches are separate; no private-data migration occurs.
 Watch keyboard auto-send (`WearKeyboardPrefs`) and emoji recents stay watch-local.
 
-The existing publisher observes provider/account/language/style/vocabulary/accent and
-standalone-toggle changes. Other payload fields are refreshed by an explicit sync
-request (including on watch settings/keyboard open); this task does not expand its
-live-change subscriptions. If a value appears stale, request a sync on the watch.
-
-For later Gemini thinking options or language/fallback profiles, the JSON decoder
-already ignores unknown keys, defaults permit old snapshots, and tether protocol
-versioning exists. A later feature must add explicit optional schema fields/defaults,
-project only intended settings on the phone, update the watch consumer and add mixed-
-version fixtures. Ignoring a field is not support for its behavior. No profiles or
-new synchronization fields are implemented here.
+Since upstream 6.5, the publisher also observes changes to rewording settings,
+automatic prompts, haptics and timeouts. The snapshot carries custom words
+and separate transcription, rewording and per-prompt reasoning values.
+An older watch can ignore unfamiliar JSON fields without applying them.
+Check mixed versions and use an explicit refresh if settings appear stale.
+Profiles and language-based routing remain separate work.
 
 ## Manifest and signing audit
 
@@ -192,7 +191,7 @@ builds both identities; use module-qualified flavor tasks when collecting artifa
 Custom outputs are `app/build/outputs/apk/custom/release/app-custom-release-unsigned.apk`
 and `wear/build/outputs/apk/custom/release/wear-custom-release-unsigned.apk` without keys.
 Future authorized release filenames should distinguish device and version, e.g.
-`Dictate-Custom-Phone-6.4.0-jack.1-143.apk` and `Dictate-Custom-Wear-6.4.0-jack.1-143.apk`.
+`Dictate-Custom-Phone-6.5.1-jack.1-144.apk` and `Dictate-Custom-Wear-6.5.1-jack.1-144.apk`.
 No release workflow is added and no APK is published by this task. A later publishing
 job must sign both with the existing key and verify ID, version, certificate and
 correct form factor before publishing only those two explicitly selected files.
