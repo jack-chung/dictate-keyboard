@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -77,7 +78,8 @@ class RunnerTest(unittest.TestCase):
         if failure:
             self.run_info["conclusion"] = "failure"
         replies = [dict(self.run_info, status="queued"), self.run_info,
-                   {"artifacts": [{"name": "project-response", "id": 98, "expired": False}]},
+                   {"artifacts": [{"name": "project-response", "id": 98, "expired": False,
+                                   "digest": "sha256:" + hashlib.sha256(buf.getvalue()).hexdigest()}]},
                    buf.getvalue()]
         with patch.object(client, "api", side_effect=replies), patch.object(client.time, "sleep"), \
                 patch.object(client, "emit") as emit:
@@ -116,6 +118,15 @@ class RunnerTest(unittest.TestCase):
             self.run_info["run_attempt"] = 2
             with self.assertRaises(client.ClientError):
                 client.check(83, True, 1)
+
+    def test_untrusted_archive(self):
+        path = self.path / "fake.zip"
+        path.write_bytes(b"fake archive")
+        metadata = {"artifacts": [{"name": "project-response", "expired": False,
+                                   "digest": "sha256:" + "0" * 64}]}
+        with patch.object(client, "api", return_value=metadata):
+            with self.assertRaisesRegex(client.ClientError, "digest"):
+                client.read_result(83, "request", path)
 
     def test_missing_secret(self):
         os.environ.pop("GH_TOKEN")

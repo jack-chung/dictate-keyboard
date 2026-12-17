@@ -1,5 +1,6 @@
 """Submit an asynchronous batch, check its status, or wait and decrypt results."""
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -42,6 +43,12 @@ def api(path, payload=None, binary=False):
 def state_dir():
     if "PROJECT_RUNNER_STATE" in os.environ:
         return Path(os.environ["PROJECT_RUNNER_STATE"])
+    # The repository metadata directory is writable in Codex Cloud even when
+    # the home directory is read-only. Keep keys out of the checkout.
+    git = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                         cwd=Path(__file__).resolve().parent, capture_output=True, text=True)
+    if git.returncode == 0:
+        return Path(git.stdout.strip()) / "dictate-project-runner"
     return Path.home() / ".local/state/dictate-project-runner"
 
 
@@ -74,14 +81,16 @@ def emit(obj):
 
 
 def read_result(run_id, request_id, archive=None):
-    if archive:
-        raw = archive.read_bytes()
-    else:
-        artifacts = api(f"runs/{run_id}/artifacts")["artifacts"]
-        matches = [a for a in artifacts if a["name"] == "project-response" and not a["expired"]]
-        if len(matches) != 1:
-            raise ClientError("No unique live response. Check run logs, expiry and Project state.")
-        raw = api(f"artifacts/{matches[0]['id']}/zip", binary=True)
+    artifacts = api(f"runs/{run_id}/artifacts")["artifacts"]
+    matches = [a for a in artifacts if a["name"] == "project-response" and not a["expired"]]
+    if len(matches) != 1:
+        raise ClientError("No unique live response. Check run logs, expiry and Project state.")
+    artifact = matches[0]
+    raw = archive.read_bytes() if archive else api(f"artifacts/{artifact['id']}/zip", binary=True)
+    # The public key alone cannot authenticate the sender. Bind either source
+    # to the immutable artifact associated with this GitHub run.
+    if artifact.get("digest") != "sha256:" + hashlib.sha256(raw).hexdigest():
+        raise ClientError("Missing or mismatched GitHub artifact digest")
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         if z.namelist() != ["response.bin"] or z.getinfo("response.bin").file_size > 16_000_000:
             raise ClientError("Unexpected artifact contents")
