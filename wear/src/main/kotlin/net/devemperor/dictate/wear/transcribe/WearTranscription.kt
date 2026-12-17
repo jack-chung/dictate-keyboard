@@ -107,6 +107,8 @@ object WearTranscription {
                 model = settings.model,
                 language = settings.language,
                 prompt = settings.stylePrompt,
+                vocabulary = settings.customWords,
+                reasoningEffort = settings.transcriptionReasoningEffort,
             )
         ).text.trim()
         return maybeReword(settings, transcript, onRewording)
@@ -134,7 +136,7 @@ object WearTranscription {
                 transcriptionApi = settings.rewordingApi,
             )
         )
-        val prompts = settings.autoApplyPrompts.map { DictateRewording.Prompt(it.instruction) }
+        val prompts = settings.autoApplyPrompts.map { DictateRewording.Prompt(it.instruction, it.reasoningEffort) }
         return DictateRewording.apply(
             client = client,
             chatModel = settings.chatModel,
@@ -143,6 +145,7 @@ object WearTranscription {
             languageName = settings.languageName,
             systemPrompt = settings.systemPrompt,
             autoApplyPrompts = prompts,
+            reasoningEffort = settings.rewordingReasoningEffort,
         )
     }
 

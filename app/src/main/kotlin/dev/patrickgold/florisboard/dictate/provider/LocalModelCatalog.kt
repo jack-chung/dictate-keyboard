@@ -240,6 +240,9 @@ object LocalModelCatalog {
         val MOONDREAM = ModelCredit(
             "moondream", "CC-BY-4.0", "https://huggingface.co/moondream/parakeet-ultra",
         )
+        val FLUIDVOICE = ModelCredit(
+            "FluidVoice", "CC-BY-4.0", "https://huggingface.co/FluidVoice-Labs/fluid-speech-pro",
+        )
 
         /** NVIDIA publishes under CC-BY-4.0 per model, never per family — hence the URL per entry. */
         fun nvidia(url: String) = ModelCredit("NVIDIA", "CC-BY-4.0", url)
@@ -363,7 +366,7 @@ object LocalModelCatalog {
      * improves by 57 % (de), 35 % (lv) and 31 % (en) while the fp32 models are nearly level. The same
      * training that lets moondream publish a 1.58-bit sibling is the plausible reason.
      *
-     * **Not exported by sherpa-onnx** — the only such entry. moondream publishes PyTorch weights and a
+     * **Not exported by sherpa-onnx**, like [FLUID_SPEECH_PRO]. moondream publishes PyTorch weights and a
      * closed runtime, no ONNX. Since the architecture is the original's, the weights were substituted
      * into sherpa's own v3 graph instead of exporting a new one, so every property the runtime reads
      * (I/O names, TDT durations, subsampling factor, the `tdt` marker in the url metadata — see #176)
@@ -386,6 +389,56 @@ object LocalModelCatalog {
             LocalModelFile("$REL/parakeet-ultra-decoder.int8.onnx", LocalTranscriptionProvider.DECODER, 11_845_274, "1fab98fe6c12aded87d2da66272cc9e148d0a0044ce3850a12fe56302ec4a922"),
             LocalModelFile("$REL/parakeet-ultra-joiner.int8.onnx", LocalTranscriptionProvider.JOINER, 6_355_277, "8ba94c6919c17a6bd27368fb89533628a72ffc81d4acedebf3cdcb2cae331dbb"),
             LocalModelFile("$REL/parakeet-ultra-tokens.txt", LocalTranscriptionProvider.TOKENS, 93_939, "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"),
+            VAD_FILE,
+        ),
+    )
+
+    /**
+     * ~729 MB. Fluid Speech Pro (issue #481) — FluidVoice's post-train of [PARAKEET_ULTRA], and through it
+     * of [PARAKEET_TDT_V3]: the same 25 languages and a byte-identical tokenizer, plus one small block
+     * between the encoder's subsampling and its first Conformer layer, which lives inside the encoder file.
+     *
+     * **Offered beside Ultra, not instead of it** — listed above it and offered for German during setup,
+     * but Ultra is not retired. Measured 2026-11-13 on FLEURS dev (one recording per sentence, ~145 per
+     * language) through the vendored sherpa-onnx 1.13.3 at the app's two threads, against the Ultra file
+     * this catalog ships: German 5,73 → 4,66 %, English 6,70 → 5,54 %, Latvian 26,49 → 20,48 %, Slovene
+     * 32,55 → 22,90 %. FluidVoice's model card compares only with v3, against which the two look nearly
+     * level; the gap shows only against what is actually shipped. The price is speed, and how much
+     * depends on the CPU: 11,2× real time against Ultra's 16,0× on a desktop x86, but on a Galaxy A55
+     * (2026-11-14, release build) only 4–16 % longer per dictation — 1239 against 1187 ms for 7 s of
+     * speech, 2641 against 2284 ms for 16 s. ONNX Runtime's ARM64 kernels for 8-bit weights carry that.
+     *
+     * **These are not FluidVoice's files as published.** Their int8 is `MatMulNBits` (8-bit weights in
+     * blocks of 128) with no `accuracy_level`, so every block is dequantised and multiplied in fp32 —
+     * 4,1× real time, a quarter of Ultra's speed. Level 4 on all 270 nodes quantises the activations per
+     * block and uses int8 dot products instead: the same WER within noise, nearly three times as fast.
+     * Their weights also sit in external `.data` files, which a graph finds by name and so would lose
+     * under [LocalModelFile.destName]; they are inlined, which also drops the ~72 MB of clean-mode weights
+     * those files carry for graphs this entry does not ship. No weight byte is changed: the repacked set
+     * decodes 147 of 147 German sentences to exactly the text of the originals at level 4, and each file
+     * says what was done in its `dictate_note` metadata.
+     *
+     * The one place it reads worse: in 3 of 20 German sentences with digits it spells them out
+     * ("vierzig") where Ultra writes them — nowhere near the Orukeet failure of PR #401.
+     *
+     * Licensing: CC-BY-4.0 (FluidVoice, over moondream's and NVIDIA's CC-BY-4.0), credited as FluidVoice
+     * asks: "Fluid Speech Pro by FluidVoice".
+     */
+    val FLUID_SPEECH_PRO = LocalModelSpec(
+        id = "fluid-speech-pro",
+        displayName = "Fluid Speech Pro",
+        // FluidVoice only says "tested on clips up to 30 seconds". Decoded here in one pass at 38, 63,
+        // 98 and 131 s without breaking down, as Ultra does on the same audio, so Ultra's ceiling holds.
+        maxSegmentSeconds = 120,
+        languages = Langs.PARAKEET_V3,
+        punctuates = true,
+        credit = Credits.FLUIDVOICE,
+        kind = LocalModelKind.NEMO_TRANSDUCER,
+        files = listOf(
+            LocalModelFile("$REL/fluid-speech-pro-encoder.int8.onnx", LocalTranscriptionProvider.ENCODER, 674_000_326, "fe24c491cea76d0ebc51895677366bf302a5175c4210c397788da91790681878"),
+            LocalModelFile("$REL/fluid-speech-pro-decoder.int8.onnx", LocalTranscriptionProvider.DECODER, 47_234_001, "d13b4731d9c85f95cdd7a19bf1ccd1c9ed287a9f5830cdb365cd1db8ca699687"),
+            LocalModelFile("$REL/fluid-speech-pro-joiner.int8.onnx", LocalTranscriptionProvider.JOINER, 6_549_306, "021aabcc9c2ab64cbe7ad8611640d84ccd4b69a89f70f06a047a92c8e675acf3"),
+            LocalModelFile("$REL/fluid-speech-pro-tokens.txt", LocalTranscriptionProvider.TOKENS, 93_939, "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"),
             VAD_FILE,
         ),
     )
@@ -594,6 +647,43 @@ object LocalModelCatalog {
     )
 
     /**
+     * ~247 MB. GigaAM v4 (#503, sherpa-onnx's `nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28`) —
+     * [GIGAAM_V3_RU]'s successor, and the first GigaAM that hears English as well as Russian. It writes
+     * punctuation and capitals in both, like v3 does in Russian.
+     *
+     * Measured on FLEURS dev with sherpa-onnx 1.13.3, the runtime in `app/libs`, one recording per sentence,
+     * greedy, on 2026-12-02: Russian 4.05 % WER against v3's 5.36 % on the same 150 sentences, a quarter
+     * fewer mistakes, and about a fifth faster (101× against 83× real time on x86). English 6.13 % on the
+     * same 144 files where Parakeet Ultra int8 read 6.70 % (#481), at a third of Ultra's size. No file came
+     * back empty in either language. It loads on 1.13.3 without a code change: the same transducer shape and
+     * `is_giga_am` metadata as v3.
+     *
+     * It replaces v3 the way v3 replaced v2, by [LocalModelSpec.supersededBy]: whoever has v3 keeps it and can
+     * still choose and delete it; nobody new is offered it. The id is new, as it must be (#176).
+     *
+     * Licensing: MIT (GigaChat Team), the licence file inside the export; the ONNX export is sherpa-onnx's
+     * (Apache-2.0). Decoder and joiner are fp32, as in v3, so only the encoder carries `.int8.`.
+     */
+    val GIGAAM_V4_RU_EN = LocalModelSpec(
+        id = "gigaam-v4-ru-en",
+        displayName = "GigaAM v4",
+        // The same 25 s ceiling in GigaAM's README as for v3; FLEURS' 30 s sentences decoded whole on the
+        // desktop, but the app keeps the margin it gives v3.
+        maxSegmentSeconds = 23,
+        languages = listOf("ru", "en"),
+        punctuates = true,
+        credit = Credits.GIGAAM,
+        kind = LocalModelKind.NEMO_TRANSDUCER,
+        files = listOf(
+            LocalModelFile("$REL/gigaam-v4-ru-en-encoder.int8.onnx", LocalTranscriptionProvider.ENCODER, 240_077_125, "fb46dc31e87e4984dae9a2505dceb2cb9bf7b45dc12992dd09425dc0a773ce9d"),
+            LocalModelFile("$REL/gigaam-v4-ru-en-decoder.onnx", LocalTranscriptionProvider.DECODER, 4_600_143, "af4b2b18119edd8886f7f1707e425fdf6d33b04fecee10694946c097b75073d2"),
+            LocalModelFile("$REL/gigaam-v4-ru-en-joiner.onnx", LocalTranscriptionProvider.JOINER, 2_712_927, "5dd00da87105cefba92ee239a04d6e1fdb8b22c3e8240223aa435da732828aee"),
+            LocalModelFile("$REL/gigaam-v4-ru-en-tokens.txt", LocalTranscriptionProvider.TOKENS, 9_982, "4af4f59269ff664ea6a55838b12fa0cb5e07bd5e019202b4d38b3fbc9275e923"),
+            VAD_FILE,
+        ),
+    )
+
+    /**
      * ~232 MB. GigaAM v3 Russian (issue #406) — [GIGAAM_V2_RU]'s successor: slightly smaller, and the
      * first Russian in this catalog that writes punctuation and normalises numbers (the upstream
      * `v3_e2e_rnnt` line; the plain v3 without `punct` in its name does neither).
@@ -621,6 +711,7 @@ object LocalModelCatalog {
         maxSegmentSeconds = 23,
         languages = listOf("ru"),
         punctuates = true,
+        supersededBy = "gigaam-v4-ru-en",
         credit = Credits.GIGAAM,
         kind = LocalModelKind.NEMO_TRANSDUCER,
         files = listOf(
@@ -649,7 +740,7 @@ object LocalModelCatalog {
         // Its whole vocabulary is 196 bytes of Cyrillic letters with not one mark in it, which is the
         // difference [GIGAAM_V3_RU] was added for — and the reason nobody new is offered this one.
         punctuates = false,
-        supersededBy = "gigaam-v3-ru",
+        supersededBy = "gigaam-v4-ru-en",
         credit = Credits.GIGAAM,
         kind = LocalModelKind.NEMO_TRANSDUCER,
         files = listOf(
@@ -866,8 +957,10 @@ object LocalModelCatalog {
      * what most people will end up downloading rather than by architecture or by when a model was added.
      *
      * Broad coverage and a small download come first: the English Parakeet at 137 MB, then Canary with
-     * the four biggest European languages at 208 MB, then Parakeet Ultra, which speaks twenty-five but
-     * costs 670 MB — with the v3 it retired directly behind it, where only its existing owners see it. The language specialists follow, and the two 670 MB entries sink towards the bottom.
+     * the four biggest European languages at 208 MB, then the two that speak twenty-five: Fluid Speech
+     * Pro first, as the more accurate one, and Parakeet Ultra right behind it at 60 MB less — with the v3
+     * Ultra retired behind them, where only its existing owners see it.
+     * The language specialists follow, and the two 670 MB entries sink towards the bottom.
      *
      * **Whisper last**, before the live models. It is the one everybody recognises, which is exactly why
      * it should not be the first thing offered: for almost every language in this catalog there is now
@@ -881,11 +974,13 @@ object LocalModelCatalog {
     val all: List<LocalModelSpec> = listOf(
         PARAKEET_TDT_110M_EN,
         CANARY_180M_FLASH,
+        FLUID_SPEECH_PRO,
         PARAKEET_ULTRA,
         PARAKEET_TDT_V3,
         FASTCONFORMER_DE,
         SENSE_VOICE_SMALL,
         DOLPHIN_BASE,
+        GIGAAM_V4_RU_EN,
         GIGAAM_V3_RU,
         GIGAAM_V2_RU,
         PARAKEET_PRIMELINE_DE,
@@ -915,29 +1010,31 @@ object LocalModelCatalog {
             // SenseVoice was trained for these; Whisper only ever treated them as languages number
             // seventy-something. Its fallback is the multilingual Whisper, not the English one.
             "zh", "yue", "ja", "ko" -> listOf(SENSE_VOICE_SMALL, WHISPER_SMALL)
-            // v3 rather than v2: smaller, and the only Russian here that writes punctuation. v2 stays in
-            // the catalog for everyone who already has it, but there is no reason to hand it to anyone new.
-            "ru" -> listOf(GIGAAM_V3_RU, WHISPER_SMALL)
+            // v4 since #503: a quarter fewer mistakes in Russian than v3 and English besides. v3 and v2 stay
+            // in the catalog for everyone who already has them, but there is no reason to hand them to anyone new.
+            "ru" -> listOf(GIGAAM_V4_RU_EN, WHISPER_SMALL)
             // Until #406 the German offer was Whisper Base or 670 MB, and the specialized model was the
             // expensive one. FastConformer is specialized *and* the cheaper of the two, so the shape of
             // this pair finally matches every other language: the one that fits, then the bigger one.
             //
-            // The bigger one is [PARAKEET_ULTRA] rather than the German [PARAKEET_PRIMELINE_DE] since
-            // #414: on 200 FLEURS dev files it reads German at 5,23 % WER against primeline's 6,57 %, at
-            // the same 670 MB and the same speed, and it covers the other 24 languages besides — which
-            // matters for the many people who dictate in more than one. primeline stays in the picker
-            // for anyone who wants it: that measurement is read speech, and its own claim rests on
-            // Tuda-De, so it is enough to choose a default with and not enough to retire a specialist.
-            "de" -> listOf(FASTCONFORMER_DE, PARAKEET_ULTRA)
+            // The bigger one is multilingual rather than the German [PARAKEET_PRIMELINE_DE] since #414:
+            // on 200 FLEURS dev files [PARAKEET_ULTRA] read German at 5,23 % WER against primeline's
+            // 6,57 %, at the same 670 MB and the same speed, and it covers the other 24 languages
+            // besides — which matters for the many people who dictate in more than one. primeline stays
+            // in the picker for anyone who wants it: that measurement is read speech, and its own claim
+            // rests on Tuda-De, so it is enough to choose a default with and not enough to retire a
+            // specialist. Since #481 the multilingual offer is [FLUID_SPEECH_PRO], which makes a fifth
+            // fewer mistakes in German than Ultra for 60 MB more and barely more time on a phone.
+            "de" -> listOf(FASTCONFORMER_DE, FLUID_SPEECH_PRO)
             "en" -> listOf(PARAKEET_TDT_110M_EN, WHISPER_SMALL_EN)
             else -> listOf(WHISPER_BASE, WHISPER_SMALL)
         }
 
     /**
      * [all] folded into the rows the picker's first level shows: a family appears once, in the place of
-     * its first member, and everything else stands for itself. Twenty-six entries become twelve rows,
-     * of which [visibleTopLevel] shows ten to anyone new: eight models that are their own choice, plus
-     * Whisper and Kroko — the two retired entries are seen only by the people who have them.
+     * its first member, and everything else stands for itself. Twenty-eight entries become fourteen rows,
+     * of which [visibleTopLevel] shows eleven to anyone new: nine models that are their own choice, plus
+     * Whisper and Kroko — the three retired entries are seen only by the people who have them.
      *
      * Order is [all]'s, which is what keeps the streaming rows a contiguous tail and the "Live" heading
      * where it belongs. Relies on a family's members sitting next to each other — asserted by a test,
