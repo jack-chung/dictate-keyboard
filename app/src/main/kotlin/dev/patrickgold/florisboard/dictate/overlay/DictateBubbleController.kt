@@ -215,9 +215,8 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
     private var snapAnim: ValueAnimator? = null
 
     /** Idle auto-dim: shrinks/fades the bubble to a small dot after a while; restored on touch. */
-    private var dimJob: Job? = null
+    private val idleFade = BubbleIdleFade(scope, { DictateController.state.value }, ::applyDim)
     private var dimmed = false
-    private var idleShownPrev = false
 
     /** The state of the previous emission, used to tell a successful finish (busy → idle) from a cancel. */
     private var prevState: DictateController.UiState = DictateController.UiState.Idle
@@ -254,12 +253,13 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
         val accentColor: Int,
     )
 
-    /** An [Emission] and the three signals from outside the bubble that can suppress it. */
+    /** An [Emission], the external visibility gates and the live idle-fade setting. */
     private data class Surroundings(
         val emission: Emission,
         val recognitionActive: Boolean,
         val screenOn: Boolean,
         val allowedInApp: Boolean,
+        val autoDim: Boolean,
     )
 
     /** Starts observing the feature toggle + focus + design + dictation state to drive the bubble. */
@@ -315,9 +315,10 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
                 RecognitionBridge.active,
                 DictateAccessibilityService.screenOn,
                 allowedInApp,
-            ) { emission, recogActive, screenOn, appAllowed ->
-                Surroundings(emission, recogActive, screenOn, appAllowed)
-            }.collect { (emission, recogActive, screenOn, appAllowed) ->
+                prefs.dictate.floatingButtonAutoDim.asFlow(),
+            ) { emission, recogActive, screenOn, appAllowed, autoDim ->
+                Surroundings(emission, recogActive, screenOn, appAllowed, autoDim)
+            }.collect { (emission, recogActive, screenOn, appAllowed, autoDim) ->
                 val (inputs, design, size, imeVisible, accent) = emission
                 val (enabled, showWhen, focused, dictateKeyboard, state) = inputs
                 if (design != currentDesign || size.scale != sizeScale || accent != accentColor) {
@@ -381,14 +382,7 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
                 }
                 manageUndo(state, show)
                 reportTerminalState(state, wasShown, dictateKeyboardShown)
-                // Auto-dim only while idle and shown; restore (and stop the timer) otherwise.
-                val idleShown = state is DictateController.UiState.Idle && show
-                if (idleShown && !idleShownPrev) scheduleDim()
-                if (!idleShown) {
-                    cancelDim()
-                    applyDim(false)
-                }
-                idleShownPrev = idleShown
+                idleFade.update(shown = added, enabled = autoDim)
                 prevState = state
             }
         }
@@ -398,7 +392,6 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
     fun destroy() {
         scope.cancel()
         stopTicker()
-        cancelDim()
         snapAnim?.cancel()
         hidePromptMenu()
         hide()
@@ -436,10 +429,10 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
         if (visualAdded && visual != null) runCatching { windowManager.removeView(visual) }
         visualAdded = false
         // Reset the dim so a re-shown bubble starts fully visible.
-        cancelDim()
         dimmed = false
-        idleShownPrev = false
+        idleFade.update(shown = false, enabled = false)
         visual?.apply {
+            animate().cancel()
             alpha = 1f
             scaleX = 1f
             scaleY = 1f
@@ -902,8 +895,6 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
         // nothing.
         if (prefs.dictate.longPressSendLocalModel.get() && DictateController.canLongPressLocal()) {
             if (floatingButtonTapBuzzes(context, prefs)) vibrateTap()
-            cancelDim()
-            applyDim(false)
             DictateController.holdForLocalModel(context)
             return
         }
@@ -915,8 +906,6 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
             return
         }
         if (floatingButtonTapBuzzes(context, prefs)) vibrateTap()
-        cancelDim()
-        applyDim(false)
         showPromptMenu()
     }
 
@@ -1348,8 +1337,7 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
                     moved = false
                     longPressFired = false
                     snapAnim?.cancel()
-                    cancelDim()
-                    applyDim(false) // wake the bubble on touch
+                    idleFade.touchStarted()
                     v.postDelayed(longPress, longPressTimeout)
                     true
                 }
@@ -1386,11 +1374,12 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
                         prefs.dictate.floatingButtonSnapToEdge.get() -> snapToEdge()
                     }
                     if (moved) rememberCurrentPosition()
-                    scheduleDim() // restart the idle timer after the interaction
+                    idleFade.touchEnded()
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     v.removeCallbacks(longPress)
+                    idleFade.touchEnded()
                     true
                 }
                 else -> false
@@ -1778,20 +1767,6 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
         // The write is suspending; the read above is not, and is done before the launch so the map cannot
         // be built from a store that a second drag has already moved on from.
         scope.launch { prefs.dictate.floatingButtonPositions.set(BubbleAnchors.of(stored)) }
-    }
-
-    private fun scheduleDim() {
-        cancelDim()
-        if (!prefs.dictate.floatingButtonAutoDim.get()) return
-        dimJob = scope.launch {
-            delay(AUTO_DIM_DELAY_MS)
-            if (added && DictateController.state.value is DictateController.UiState.Idle) applyDim(true)
-        }
-    }
-
-    private fun cancelDim() {
-        dimJob?.cancel()
-        dimJob = null
     }
 
     /** Fades + shrinks the bubble to a small dot (or restores it), pivoting toward the anchored edge. */
@@ -3094,7 +3069,6 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
         private const val ERROR_HOLD_MS = 1800L
         private const val SUCCESS_HOLD_MS = 1700L
         private const val TICK_MS = 50L
-        private const val AUTO_DIM_DELAY_MS = 3500L
 
         /**
          * How far the bubble's visible shape parks from the screen edge, in dp. The wider of the two gaps
