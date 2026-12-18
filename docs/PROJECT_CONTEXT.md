@@ -70,13 +70,13 @@ namespace stays `dev.patrickgold.florisboard`; watch stays `net.devemperor.dicta
 | Release application | Application ID | Label | Version name | Code |
 | --- | --- | --- | --- | --- |
 | Original phone | `net.devemperor.dictate` | Dictate | `6.5.1` | 144 |
-| Custom phone | `net.devemperor.dictate.jack` | Dictate Custom | `6.5.1-jack.1` | 144 |
+| Custom phone | `net.devemperor.dictate.jack` | Dictate Custom | `6.5.1-jack.2` | 145 |
 | Original watch | `net.devemperor.dictate` | Dictate / Dictate (Wear) | `6.5.1-w4` | 100148 |
 | Custom watch | `net.devemperor.dictate.jack` | Dictate Custom | `6.5.1-jack.1` | 144 |
 
 The table follows the version properties. Check final APK metadata for each build.
 `custom-version.properties` owns custom versions independently of upstream overrides.
-Optional Wear-specific overrides exist but are unset. Original Wear retains its
+Wear overrides pin the custom watch at code 144. Original Wear retains its
 `projectVersionCode + 100000 + wearRevision` formula, with revision 4. Debug/beta
 suffixes must match across phone/watch pairs. Minimum SDK is 26 phone / 30 watch;
 target SDK is 36 for both, as configured in source.
