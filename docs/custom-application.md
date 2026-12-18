@@ -17,17 +17,16 @@ Build-type suffixes still apply (`.debug`, `.beta`, `.bench`).
 | originalRelease | net.devemperor.dictate | Dictate (unchanged) | gradle.properties |
 | customRelease | net.devemperor.dictate.jack | Dictate Custom | custom-version.properties |
 
-Original release version remains `6.4.0` / `142`. Initial custom version is
-`6.4.0-jack.1` / `143`. Future custom releases must increase `versionCode` in
+Upstream 6.5.1 and Dictate Custom 6.5.1-jack.1 both use code 144 under
+different IDs. The custom code advances from 143 in 6.4.0-jack.1.
+Future custom releases must increase `versionCode` in
 `custom-version.properties`, independently of upstream. There is no reserved range.
 Custom release/beta names never inherit upstream prerelease suffixes; custom debug
 and benchmark builds retain their diagnostic suffixes. Do not use upstream
 `-PprojectVersionCode` / `-PprojectVersionName` to version custom releases.
 
-As of 2026-10-18, the fork has no GitHub releases or Actions runs and no previous
-custom-ID artifact was found in the workspace. Code 143 is suitable on that evidence;
-check any privately distributed APK before the first release. An APK signed with
-Jack's key under the **original** ID does not constrain this new ID's version code.
+Before installation, check the installed custom version and certificate. An APK
+under the original ID has an independent version history.
 
 ## Build
 
@@ -41,6 +40,9 @@ native-library setup (`tools/fetch-sherpa-onnx.sh` and
 ./gradlew :app:assembleOriginalRelease :app:assembleCustomRelease
 ```
 
+Run the phone unit tests with a JDK 21 test worker for the grapheme checks
+described below. Keep production compilation on the project toolchain.
+
 Release APKs are under `app/build/outputs/apk/original/release/` and
 `app/build/outputs/apk/custom/release/`. Unsigned custom output is
 `app-custom-release-unsigned.apk`. Debug builds use distinct IDs ending in `.debug`
@@ -48,11 +50,10 @@ and the Android debug certificate, not the production key.
 
 Use **`:app:assembleCustomRelease`** for a custom release. Aggregate tasks such as
 `assembleRelease` now build both flavors; never publish their output with a wildcard.
-The existing reproducible-build helper (`utils/repr_build/scripts/assemble.sh`)
-explicitly builds **original** variants and uses their flavor-qualified output paths,
-preserving its existing track defaults. Build custom APKs with the command above.
-The optional benchmark module is commented out in settings.gradle.kts; if enabled
-later, select its target identity flavor explicitly.
+Upstream retired the unused FlorisBoard reproducible-build helper and the
+benchmark module. The app's benchmark build type remains available. Release
+builds now enable R8 obfuscation. Keep the mapping for each exact artifact
+privately so crash reports can be decoded.
 
 ## Signing and later release automation
 
@@ -70,12 +71,8 @@ The different package ID makes this a fresh installation even with the same key;
 subsequent custom upgrades require that same certificate and a larger custom code.
 The original app's signature and data are untouched.
 
-The legacy reproducible-build helper also supports external signing via `FLSEC_*`
-variables; those credentials were unavailable too. Its signing logic is preserved.
-
-There are no checked-in GitHub Actions workflows on this branch or checked-in
-Actions signing-secret bindings to reuse. No workflow or release was triggered here. For the
-separate release task, use a manually dispatched, explicitly authorized workflow:
+The Project runner only manages GitHub Project items. It provides no signing
+or release automation. For a separately authorized phone release:
 
 1. Check out the intended custom commit, prepare dependencies, and read custom-version.properties.
    Require its code to exceed the last published custom release code.
@@ -87,7 +84,7 @@ separate release task, use a manually dispatched, explicitly authorized workflow
    custom-version.properties, its label is `Dictate Custom`, and its certificate
    matches the known signing fingerprint. Reject unsigned or original-ID output.
 5. Give that one verified APK an explicit filename, e.g.
-   `Dictate-Custom-6.4.0-jack.1-143.apk`. Publish only with explicit authorization.
+   `Dictate-Custom-Phone-6.5.1-jack.1-144.apk`. Publish only with explicit authorization.
 
 ## Identity and keyboard audit
 
@@ -124,9 +121,9 @@ custom sideloaded ID. Neither integration is changed by this packaging work.
 Export through the original app's Backup screen, then explicitly choose the archive
 in Dictate Custom's Restore screen. There is no private-data access or silent copy.
 The existing metadata check accepts `net.devemperor.dictate` and its suffixes; both
-IDs pass. Code 142 backups meet the minimum supported code 64; the 142/143 mismatch
-shows the existing different-version warning, not a rejection. No validation,
-archive extraction or sanitization rules were changed.
+IDs pass. The 6.5 series supports optional password protection for exported archives.
+Use a compatible reader for encrypted backups. When upgrading the same custom ID,
+verify settings in place before considering a restore.
 
 Preferences include provider accounts and selected settings; saved rewording prompts
 have their own JSON export. History/retained audio, personal/learned dictionaries,

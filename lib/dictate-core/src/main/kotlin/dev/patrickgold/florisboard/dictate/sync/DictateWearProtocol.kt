@@ -169,6 +169,17 @@ data class DictateSyncedSettings(
     val languageName: String? = null,
     /** Style/punctuation prompt biasing recognition (already includes the custom-words glossary), or null. */
     val stylePrompt: String? = null,
+    /**
+     * The custom words one by one, for the providers that take a list of terms rather than the prompt
+     * (#466). Optional both ways: an older watch ignores the key, and an older phone leaves it out.
+     */
+    val customWords: List<String> = emptyList(),
+    /**
+     * The reasoning effort a standalone transcription goes out with, resolved on the phone as the keyboard
+     * resolves it (#477; Gemini's chat models); null omits it. Optional both ways: an older watch ignores the
+     * key and transcribes at the model's own default, and an older phone leaves it out.
+     */
+    val transcriptionReasoningEffort: String? = null,
     /** Phone accent color as a packed ARGB int, so the watch UI themes itself like the phone. */
     val accentColorArgb: Int = DEFAULT_ACCENT_ARGB,
     /**
@@ -187,6 +198,12 @@ data class DictateSyncedSettings(
     val rewordingBaseUrl: String = "",
     val rewordingApiKey: String = "",
     val rewordingApi: TranscriptionApi = TranscriptionApi.OPENAI_MULTIPART,
+    /**
+     * `reasoning_effort` for the standalone rewording requests, resolved on the phone from the user's
+     * setting as the keyboard resolves it (#464; before, only the preset's value for its default model);
+     * null omits it. Optional both ways: an older watch ignores the key, and an older phone leaves it out.
+     */
+    val rewordingReasoningEffort: String? = null,
     /** Rewording system prompt (be-precise / custom), appended to each auto-apply prompt. */
     val systemPrompt: String? = null,
     /** The user's auto-apply prompts, in order, for the standalone rewording chain. */
@@ -228,4 +245,10 @@ data class SyncedPrompt(
      * true for every automatic prompt that is not a snippet, for watches that read it.
      */
     val requiresSelection: Boolean = false,
+    /**
+     * The prompt's own `reasoning_effort` ([DictateRewording.Prompt.reasoningEffort]): null follows
+     * [DictateSyncedSettings.rewordingReasoningEffort], which is also what an older phone sends, and blank
+     * leaves the field out.
+     */
+    val reasoningEffort: String? = null,
 )

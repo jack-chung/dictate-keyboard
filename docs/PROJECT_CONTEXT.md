@@ -12,9 +12,10 @@ the coordinator uses short-lived documentation branches, and assigned implemente
 update related docs on their implementation branches. Reviewers remain read-only.
 GitHub Issues is the shared cross-session backlog for features, bugs, ideas, evaluations,
 decisions and release work. Under the owner-approved 2026-12-03 transition, one GitHub
-Project is intended to supply planning views/status/order and milestones group release
-scope. Project creation is currently blocked by integration permissions; temporary
-workflow labels and issue filters provide the working UI. See [planning workflow](planning/README.md).
+[Project](https://github.com/users/jack-chung/projects/1) supplies views and order.
+Milestones group release scope. For field updates use the
+[on-demand runner](../scripts/project_runner/README.md) and check the planning
+and status labels against the resulting Project fields.
 ROADMAP is the short navigation guide. Issue logging does not approve implementation. Bug reports in
 the repository retain historical supporting evidence; linked issues own current task
 status. The Wear handoff intake was migrated to issue #1 on 2026-10-21; see ROADMAP
@@ -62,18 +63,18 @@ upstream setting or installed device already has that value.
 
 ## Application identities and build architecture
 
-**Source verified.** Phone `:app` and watch `:wear` share their existing sources across
+**Source verified for the 6.5.1 integration.** Phone `:app` and watch `:wear` share their existing sources across
 the `original` and `custom` identity flavors; original is the default flavor. Phone
 namespace stays `dev.patrickgold.florisboard`; watch stays `net.devemperor.dictate.wear`.
 
 | Release application | Application ID | Label | Version name | Code |
 | --- | --- | --- | --- | --- |
-| Original phone | `net.devemperor.dictate` | Dictate | `6.4.0` | 142 |
-| Custom phone | `net.devemperor.dictate.jack` | Dictate Custom | `6.4.0-jack.1` | 143 |
-| Original watch | `net.devemperor.dictate` | Dictate / Dictate (Wear) | `6.4.0-w4` | 100146 |
-| Custom watch | `net.devemperor.dictate.jack` | Dictate Custom | `6.4.0-jack.1` | 143 |
+| Original phone | `net.devemperor.dictate` | Dictate | `6.5.1` | 144 |
+| Custom phone | `net.devemperor.dictate.jack` | Dictate Custom | `6.5.1-jack.1` | 144 |
+| Original watch | `net.devemperor.dictate` | Dictate / Dictate (Wear) | `6.5.1-w4` | 100148 |
+| Custom watch | `net.devemperor.dictate.jack` | Dictate Custom | `6.5.1-jack.1` | 144 |
 
-Values are derived from checked-in configuration, not freshly inspected APKs.
+The table follows the version properties. Check final APK metadata for each build.
 `custom-version.properties` owns custom versions independently of upstream overrides.
 Optional Wear-specific overrides exist but are unset. Original Wear retains its
 `projectVersionCode + 100000 + wearRevision` formula, with revision 4. Debug/beta
@@ -98,17 +99,27 @@ hostname is exactly `api.groq.com` and model is exactly `whisper-large-v3` or
 `whisper-large-v3-turbo`. This is host/model gating, not provider-ID gating or equality
 of the entire base URL. Other codes, auto-detect and other hosts/models retain their
 existing handling. Forty regression cases are present, including captured multipart
-requests, casing, detection and exclusions; their presence was checked, not execution.
+requests, casing, detection and exclusions; see the integration PR for execution results.
 The original HTTP failure's precise cause remains historically unproven by a new live
 failing request. Earlier acceptance of `language=yue` is a historical report; physical
 Cantonese dictation remains an acceptance test. Do not generalize this mapping globally.
+
+For the 6.5.1 baseline, preserve the installation’s explicitly selected
+Cantonese cleanup and custom instruction. This preference does not change app
+defaults. Upstream [#469](https://github.com/DevEmperor/DictateKeyboard/issues/469)
+adds a fixed instruction and wraps the transcript in `<text>` tags for rewording.
+The prompt and transcript still share one user message. Compare raw and final
+text before any [prompt changes](https://github.com/jack-chung/dictate-keyboard/issues/31).
+The floating button now offers an optional Active language entry on long press.
+Language following still tracks Dictate’s own keyboard.
 
 Gemini has multiple paths in `OpenAiCompatibleClient.kt`:
 
 - Native `transcribeGeminiGenerateContent` sends inline base64 audio plus a strict
   transcript instruction, infers MIME type, uses `x-goog-api-key`, and sets temperature
-  to zero. `GeminiGenerationConfigDto` exposes only temperature, not thinking.
-  Temperature zero does not establish LOW thinking or disabled thinking.
+  to zero. For chat models the account's transcription effort can set
+  `thinkingConfig.thinkingLevel` (e.g. LOW). The value `none` maps to
+  `thinkingBudget: 0`. An empty wire value omits the thinking configuration.
 - The instruction builder wraps `request.prompt` as a labeled style/context hint.
   That is not literal instruction replacement.
 - Models whose names contain `transcribe` (case-insensitive after prefix removal)
@@ -116,17 +127,22 @@ Gemini has multiple paths in `OpenAiCompatibleClient.kt`:
   smart mode, language hints and vocabulary, not the same rich instruction payload.
   The checked-in Gemini preset defaults transcription to `gemini-3.5-transcribe`;
   this is a source default, not verified provider availability or device selection.
+  A recognized transcription refusal, including a rate limit, can switch the
+  request to Gemini’s default chat model through generateContent. Verify the
+  actual request path before attributing results to the configured model.
 - `config.useChatAudio` selects an alternate `chat/completions` input-audio path.
   The phone dictation router excludes local and dedicated Gemini-transcribe models
   from this path; the UI switch alone does not establish which request will run.
   Do not infer behavior from the “Single-call multimodal” label alone.
 - Rewording `reasoning_effort` is a separate chat setting; it does not configure
-  native audio thinking. Its OFF value means omission/provider default.
+  native audio thinking. Migration maps the previous global reasoning preference
+  onto accounts that have no explicit choice. Check model-specific wire values.
 
 Local SenseVoice uses sherpa-onnx, language mapping and inverse text normalization.
-Custom OpenCC `s2hk` post-processing is planned, not implemented. The phone's
-`DictateController.localFallbackProvider` currently accepts NETWORK/TIMEOUT errors
-when fallback is enabled, active provider is non-local and the local model is installed.
+Custom OpenCC `s2hk` post-processing remains planned. The old local switch
+migrates to a provider choice. Under `TranscriptionFallback`, installed local
+models can take over on network failures and timeouts. A second cloud provider
+is eligible only on connection failure.
 HTTP 429 is classified as QUOTA_EXCEEDED and is outside that fallback gate. Existing
 generic retries must be assessed before extending quota policy.
 
@@ -147,7 +163,7 @@ Watch tethered audio goes through ChannelClient; phone-side `DictateWearService`
 transcribes and replies through MessageClient. Progress/cancel and named request paths
 retain existing protocol/legacy support. `WearImeService.deliver` inserts through
 InputConnection. The custom phone has a resource keep rule for the Wear capability
-array; final post-shrink retention is historically reported, not reverified in an APK.
+array. Check its presence in the final APK after shrinking.
 
 Standalone needs previously synchronized provider configuration and usable credentials/
 network. The existing eligibility predicate requires a nonblank key and endpoint, so
@@ -156,13 +172,13 @@ accepting audio avoid a duplicate standalone request; transport failures may fal
 
 Important parity limits for future work:
 
-- Synced schema does not carry all phone options: proxy, certificate trust, reasoning
-  effort, expected-language lists and chat-audio selection are absent.
-- Tethered `PhoneTranscriber` includes expected languages but currently does not set
-  a style prompt; standalone supplies its synced style prompt. Do not claim identical
-  prompt behavior merely because both use the shared client.
-- Publisher observers cover a subset of snapshot fields. Explicit sync refreshes
-  other rewording/prompt/timeout settings; unknown-key tolerance is not feature support.
+- Synced settings now include custom vocabulary and transcription, rewording
+  and per-prompt reasoning. Proxy, certificate trust, expected-language lists
+  and chat-audio selection still need separate compatibility decisions.
+- Both phone-tethered and standalone requests receive transcription style and
+  vocabulary. Check actual parity on devices after synchronization.
+- Publisher observers now include rewording, automatic prompts, haptics and
+  timeout changes. Older watches may ignore unfamiliar snapshot fields.
 - Standalone does not acquire phone offline models or first-time independent setup.
 - The phone's Wear-install shortcut still opens the original Play listing. Custom
   APKs need separate installation; no custom listing exists in this workflow.
