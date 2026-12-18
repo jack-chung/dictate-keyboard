@@ -17,8 +17,8 @@ Build-type suffixes still apply (`.debug`, `.beta`, `.bench`).
 | originalRelease | net.devemperor.dictate | Dictate (unchanged) | gradle.properties |
 | customRelease | net.devemperor.dictate.jack | Dictate Custom | custom-version.properties |
 
-Upstream 6.5.1 and Dictate Custom 6.5.1-jack.1 both use code 144 under
-different IDs. The custom code advances from 143 in 6.4.0-jack.1.
+Upstream 6.5.1 uses code 144. The custom phone advances from code 144
+(6.5.1-jack.1) to 145 (6.5.1-jack.2). The custom watch stays on code 144.
 Future custom releases must increase `versionCode` in
 `custom-version.properties`, independently of upstream. There is no reserved range.
 Custom release/beta names never inherit upstream prerelease suffixes; custom debug
@@ -84,7 +84,7 @@ or release automation. For a separately authorized phone release:
    custom-version.properties, its label is `Dictate Custom`, and its certificate
    matches the known signing fingerprint. Reject unsigned or original-ID output.
 5. Give that one verified APK an explicit filename, e.g.
-   `Dictate-Custom-Phone-6.5.1-jack.1-144.apk`. Publish only with explicit authorization.
+   `Dictate-Custom-Phone-6.5.1-jack.2-145.apk`. Publish only with explicit authorization.
 
 ## Identity and keyboard audit
 
