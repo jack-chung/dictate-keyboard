@@ -42,6 +42,34 @@ class BubbleIdleFadeTest {
     }
 
     @Test
+    fun `successful transcription starts a full idle delay even if an earlier deadline was pending`() = runTest {
+        val fade = BubbleIdleFade(this, { state }, ::applyDim)
+        fade.update(shown = true, enabled = true)
+        advanceTimeBy(3000)
+        state = UiState.Transcribing(startedAtMs = 3000L)
+        fade.update(shown = true, enabled = true)
+        advanceTimeBy(200)
+        state = UiState.Idle
+        fade.update(shown = true, enabled = true)
+        advanceTimeBy(3500)
+        assertEquals(0, fades)
+        runCurrent()
+        assertTrue(dimmed)
+        assertEquals(1, fades)
+    }
+
+    @Test
+    fun `a parked interrupted recording gets an idle deadline`() = runTest {
+        val fade = BubbleIdleFade(this, { state }, ::applyDim)
+        state = UiState.Interrupted(seconds = 12L)
+        fade.update(shown = true, enabled = true)
+        advanceTimeBy(3500)
+        assertFalse(dimmed)
+        runCurrent()
+        assertTrue(dimmed)
+    }
+
+    @Test
     fun `focus churn and parked keyboard notices do not extend the deadline`() = runTest {
         val fade = BubbleIdleFade(this, { state }, ::applyDim)
         fade.update(shown = true, enabled = true)
