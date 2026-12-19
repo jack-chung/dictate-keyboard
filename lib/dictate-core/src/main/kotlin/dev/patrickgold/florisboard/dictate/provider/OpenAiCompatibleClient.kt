@@ -1076,6 +1076,10 @@ class OpenAiCompatibleClient(
         onRetry: (attempt: Int) -> Unit,
     ): TranscriptionResult {
         if (ProviderRegistry.isGeminiTranscribeModel(request.model)) {
+            // A refusal must not silently turn a verbatim dictation into a chat request.
+            if (request.bilingualVerbatim && request.model.removePrefix("models/") == ProviderRegistry.GEMINI_TRANSCRIBE_ONE) {
+                return transcribeGeminiInteractions(request, onRetry, bilingual = true)
+            }
             val standIn = ProviderRegistry.GEMINI.defaultChatModel.orEmpty()
             return try {
                 transcribeGeminiInteractions(request, onRetry)
@@ -1187,11 +1191,13 @@ class OpenAiCompatibleClient(
     private suspend fun transcribeGeminiInteractions(
         request: TranscriptionRequest,
         onRetry: (attempt: Int) -> Unit,
+        bilingual: Boolean = false,
     ): TranscriptionResult {
         val base64 = withContext(Dispatchers.IO) {
             base64EncodeFile(request.audioFile)
         }
         val dto = GeminiInteractionRequestDto(
+            store = if (bilingual) false else null,
             // The Interactions body names the model itself, without the `models/` prefix the native URL
             // path carries — strip any the catalog or the user brought along.
             model = request.model.removePrefix("models/"),
@@ -1213,9 +1219,9 @@ class OpenAiCompatibleClient(
                     // the German messages came through). Verbatim kept those but answered "What is the
                     // capital of France?" with "Paris" and mixed English into German. Neither is safe, so
                     // smart stays and the wiki says so (Jannis, 2026-11-13).
-                    mode = GeminiTranscriptionModeDto(type = "smart"),
+                    mode = GeminiTranscriptionModeDto(type = if (bilingual) "verbatim" else "smart"),
                     // Omitted entirely for auto-detection — an empty list is not the same request.
-                    languageCodes = request.language
+                    languageCodes = if (bilingual) listOf("en-US", "yue-Hant-HK") else request.language
                         ?.takeIf { it.isNotEmpty() && it != "detect" }
                         ?.let { listOf(it) },
                     customVocabulary = VocabularyField.GEMINI.fit(request.vocabulary).ifEmpty { null },
@@ -2061,6 +2067,7 @@ class OpenAiCompatibleClient(
 
     @Serializable
     private data class GeminiInteractionRequestDto(
+        val store: Boolean? = null,
         val model: String,
         val input: List<GeminiInteractionInputDto>,
         @SerialName("generation_config") val generationConfig: GeminiInteractionConfigDto? = null,

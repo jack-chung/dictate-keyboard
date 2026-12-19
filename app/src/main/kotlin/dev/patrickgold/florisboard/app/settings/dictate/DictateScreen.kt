@@ -85,6 +85,7 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import dev.patrickgold.florisboard.BuildConfig
 import dev.patrickgold.florisboard.R
 import dev.patrickgold.florisboard.app.settings.search.settingsSearchAnchor
 import dev.patrickgold.florisboard.app.FlorisPreferenceStore
@@ -452,6 +453,13 @@ fun DictateRecordingScreen() = FlorisScreen {
             title = stringRes(R.string.dictate__trim_silent_gaps_title),
             summary = stringRes(R.string.dictate__trim_silent_gaps_summary),
         )
+        if (BuildConfig.FLAVOR == "custom") {
+            SwitchPreference(
+                prefs.dictate.geminiBilingualVerbatim,
+                title = stringRes(R.string.dictate__gemini_bilingual_title),
+                summary = stringRes(R.string.dictate__gemini_bilingual_summary),
+            )
+        }
         // Sibling of the trimmer above (#272): that one removes the pauses, this one shortens the speech
         // itself. The summary carries the saving, and past the tested rate it says what it costs.
         DialogSliderPreference(
