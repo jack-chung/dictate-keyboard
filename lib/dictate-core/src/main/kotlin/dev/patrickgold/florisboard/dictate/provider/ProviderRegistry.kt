@@ -133,6 +133,8 @@ data class ProviderPreset(
  * Catalog of built-in OpenAI-compatible providers plus a factory for user-defined custom endpoints.
  */
 object ProviderRegistry {
+    const val GEMINI_TRANSCRIBE_ONE = "gemini-transcribe-1"
+
 
     private val CHAT_ONLY = ProviderCapabilities(chat = true, transcription = false)
     private val CHAT_AND_STT = ProviderCapabilities(chat = true, transcription = true)

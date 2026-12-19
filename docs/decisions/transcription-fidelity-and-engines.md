@@ -23,7 +23,30 @@ separate and disabled for the owner's preferred use. Historical cleanup-LLM tria
 answered questions, followed dictated instructions or rewrote content, so an automatic
 second generative cleanup call is rejected as the default.
 
-Provisional engines:
+### 2026-12-19 · Bilingual phone trial
+
+The owner approved [#39](https://github.com/jack-chung/dictate-keyboard/issues/39)
+after the [12-clip comparison](https://github.com/jack-chung/dictate-keyboard/issues/13).
+Gemini Transcribe 1 preserved more conversational Cantonese and mixed wording than
+Groq Auto in that sample. Only one mixed clip accounted for the advantage of
+two hints over Gemini Auto. Both Gemini configurations made a meaning-changing
+error. Adoption depends on further phone testing.
+
+On the custom phone, choose Gemini under AI providers for transcription, set
+the model to `gemini-transcribe-1`, then enable **Gemini verbatim · English and
+Cantonese** under Recording. The switch defaults off. Regular batch dictation
+uses the Interactions API with verbatim mode, `store=false` and both `en-US`
+and `yue-Hant-HK` hints, regardless of keyboard language. Google may still
+select another language. Google's applicable data-use terms still apply.
+
+The trial skips automatic rewording, spoken command triggers and automatic
+cloud fallback. Tapped prompts remain available. Switch back to Groq to use
+the previous workflow. Test ordinary floating dictation with Gboard set to
+English, including mixed phrases, questions, and pauses both inside and
+between sentences. Measure stop-to-insertion time and check the actual route.
+Live streaming, long-form dictation and file imports are outside the trial.
+
+### Earlier provisional engines
 
 | Use | Intended engine | Reason and limit |
 | --- | --- | --- |

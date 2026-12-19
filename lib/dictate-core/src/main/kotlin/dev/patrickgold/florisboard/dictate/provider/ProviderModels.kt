@@ -116,6 +116,8 @@ data class TranscriptionRequest(
      * Null leaves the field out. The speech-to-text wire formats have no such field and never read it.
      */
     val reasoningEffort: String? = null,
+    /** Custom phone trial. Opt in explicitly and only for Gemini Transcribe 1. */
+    val bilingualVerbatim: Boolean = false,
     /**
      * Called while the audio is going out, with the bytes sent and the total (issue #337).
      *

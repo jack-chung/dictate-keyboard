@@ -1485,6 +1485,46 @@ class OpenAiCompatibleClientNetworkTest : FunSpec({
     )
     val geminiText = """{"candidates":[{"content":{"parts":[{"text":"Hallo Welt"}]}}]}"""
 
+    test("bilingual Gemini dictation sends verbatim with both hints even with a fixed keyboard language") {
+        val audio = createTempFile(suffix = ".wav").toFile()
+        try {
+            MockWebServer().use { server ->
+                val client = geminiClient(server)
+                for ((model, enabled) in listOf(
+                    "models/gemini-transcribe-1" to true,
+                    "gemini-transcribe-1" to false,
+                    "gemini-3.5-transcribe" to true,
+                )) {
+                    server.enqueue(MockResponse().setBody("""{"output_text":"Hi"}"""))
+                    client.transcribe(
+                        TranscriptionRequest(audio, model, language = "en", bilingualVerbatim = enabled),
+                    ).text shouldBe "Hi"
+                    val request = server.takeRequest()
+                    request.path shouldBe "/v1beta/interactions"
+                    val body = request.body.readUtf8()
+                    if (enabled && model.startsWith("models/")) {
+                        body shouldContain """"model":"gemini-transcribe-1""""
+                        body shouldContain """"store":false"""
+                        body shouldContain """"mode":{"type":"verbatim"}"""
+                        body shouldContain """"language_codes":["en-US","yue-Hant-HK"]"""
+                    } else {
+                        body shouldNotContain """"store":"""
+                        body shouldContain """"mode":{"type":"smart"}"""
+                        body shouldContain """"language_codes":["en"]"""
+                    }
+                }
+                server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":{"code":404,"message":"not found"}}"""))
+                server.enqueue(MockResponse().setBody(geminiText))
+                shouldThrow<DictateApiException> {
+                    client.transcribe(TranscriptionRequest(audio, "gemini-transcribe-1", bilingualVerbatim = true))
+                }
+                server.requestCount shouldBe 4
+            }
+        } finally {
+            audio.delete()
+        }
+    }
+
     test("a refusal of Google's transcription model hands the recording to the chat model once") {
         val refusals = listOf(
             400 to """{"error":{"code":400,"message":"Thinking is not enabled for this model","status":"INVALID_ARGUMENT"}}""",

@@ -653,6 +653,7 @@ object DictateController {
          * the same recording. Null for an interrupted recording, which was never sent and has no row.
          */
         val historyId: Long? = null,
+        val source: String = DictateHistorySource.KEYBOARD,
     )
 
     /** The currently kept audio (failed or interrupted), or null when there is nothing to re-send. */
@@ -2002,10 +2003,17 @@ object DictateController {
         val model = transcriptionModelFor(
             appContext, account, preset, ProviderRegistry.OPENAI.defaultTranscriptionModel.orEmpty(),
         )
+        // This trial is for ordinary phone captures only. Snapshot it once for upload and commit.
+        val bilingualVerbatim = BuildConfig.FLAVOR == "custom" &&
+            preset.id == ProviderRegistry.GEMINI.id &&
+            model.removePrefix("models/") == ProviderRegistry.GEMINI_TRANSCRIBE_ONE &&
+            source != DictateHistorySource.IMPORT && fallbackAccount == null &&
+            !prefs.dictate.longformMode.get().isEnabled && prefs.dictate.geminiBilingualVerbatim.get()
         // History metadata (issue #140), resolved once so the success (capture) and EVERY failure path —
         // including the early returns below (no key / model not downloaded) — log the same info.
         val historyProviderName = account.displayName.ifBlank { preset.displayName }
-        val historyLanguage = prefs.dictate.activeInputLanguage.get().takeIf { it != DictateLanguages.DETECT } ?: ""
+        val historyLanguage = prefs.dictate.activeInputLanguage.get()
+            .takeUnless { bilingualVerbatim || it == DictateLanguages.DETECT }.orEmpty()
         val historySource = if (outputTarget == OutputTarget.OVERLAY) DictateHistorySource.OVERLAY else source
         // Logs the failed dictation with its audio (safety net, issue #140) unless this is a replay, then
         // drops the cache file. Async so the early-return callers don't block.
@@ -2046,7 +2054,9 @@ object DictateController {
         val localEngine = preset.transcriptionApi == TranscriptionApi.LOCAL_ONDEVICE
         // Who takes over if this provider cannot do it (#104, #455). Nobody for the on-device engine, for a
         // dictation already handed over, or for one the user sent to the phone on purpose (#228/#270).
-        val fallbackId = if (localEngine || fallbackAccount != null) null else fallbackIdFor(appContext, account)
+        val fallbackId = if (localEngine || fallbackAccount != null) null else {
+            fallbackIdFor(appContext, account)?.takeIf { !bilingualVerbatim || it == ProviderRegistry.LOCAL.id }
+        }
         // Named on the bar while a fallback provider transcribes, so the hand-over is not invisible — by the
         // name the Fallback drop-down showed for it, so the two read the same.
         val via = fallbackAccount?.let {
@@ -2106,7 +2116,7 @@ object DictateController {
                 sensitiveField = isSensitiveDictationField(appContext)
                 if (!sensitiveField) {
                     inFlightResend = RetainedAudio(
-                        audioFile, RetainReason.FAILED, live, recordedSeconds,
+                        audioFile, RetainReason.FAILED, live, recordedSeconds, source = source,
                         historyId = pendingHistoryId ?: replayHistoryId,
                     )
                 }
@@ -2247,6 +2257,7 @@ object DictateController {
                 val request = TranscriptionRequest(
                     audioFile = uploadFile,
                     model = model,
+                    bilingualVerbatim = bilingualVerbatim,
                     // Null for "detect" so the provider auto-detects; otherwise the chosen code. For the
                     // chat-audio path the language goes into the instruction (readable name) instead.
                     language = if (chatAudio) null else prefs.dictate.activeInputLanguage.get()
@@ -2347,7 +2358,10 @@ object DictateController {
                 // "This sentence has capitalization and punctuation."). If the result is just that prompt
                 // echoed, treat it as no speech and drop it instead of dumping the prompt into the field.
                 // Skipped for the chat-audio path, whose prompt is an instruction, not a Whisper style hint.
-                if (!chatAudio && DictatePromptDefaults.looksLikeStylePromptEcho(result.text, transcriptionStyleBasePrompt(prefs))) {
+                // Verbatim Interactions never receives the style prompt, so a match can be genuine speech.
+                if (!chatAudio && !bilingualVerbatim &&
+                    DictatePromptDefaults.looksLikeStylePromptEcho(result.text, transcriptionStyleBasePrompt(prefs))
+                ) {
                     outcome = "promptEcho"
                     // Nothing was said, so nothing failed: take the placeholder (#358) back out rather
                     // than leaving a red row offering to re-transcribe silence.
@@ -2378,6 +2392,7 @@ object DictateController {
                     recordedSeconds,
                     live,
                     alreadyFormatted = chatAudio,
+                    bilingualVerbatim = bilingualVerbatim,
                     capture = capture,
                     latencyTrace = latencyTrace,
                     handedOver = handedOver,
@@ -2434,7 +2449,7 @@ object DictateController {
                 // Exportable failures (too large / bad format) keep the audio regardless of the resend
                 // pref, so it can be saved instead of lost (issue #144).
                 keepAudio = retainFailedAudio(
-                    audioFile, live, recordedSeconds,
+                    audioFile, live, recordedSeconds, source = source,
                     historyId = pendingHistoryId ?: replayHistoryId,
                     force = e.kind in EXPORTABLE_ERROR_KINDS,
                 )
@@ -2452,7 +2467,7 @@ object DictateController {
                     pendingHistoryId = recordFailedHistory(appContext, audioFile, account.providerId, historyProviderName, model, historyLanguage, recordedSeconds, historySource, sensitiveField)
                 }
                 keepAudio = retainFailedAudio(
-                    audioFile, live, recordedSeconds,
+                    audioFile, live, recordedSeconds, source = source,
                     historyId = pendingHistoryId ?: replayHistoryId,
                 )
                 _state.value = UiState.Error(
@@ -2513,6 +2528,7 @@ object DictateController {
         recordedSeconds: Long,
         live: Boolean,
         alreadyFormatted: Boolean,
+        bilingualVerbatim: Boolean = false,
         finalizeViaComposing: Boolean = false,
         capture: HistoryCapture? = null,
         latencyTrace: BatchLatencyTrace? = null,
@@ -2526,7 +2542,7 @@ object DictateController {
         // re-reads the same transcript here to take the word off), segmented and the on-device model.
         // Always the whole transcript, as the stream judged it: a preview that was handed over was shown,
         // so it never opened with the trigger, whatever the rest of it happens to start with.
-        val spokenCommand = commandTrigger().takeIf { it.isNotEmpty() }
+        val spokenCommand = commandTrigger().takeIf { !bilingualVerbatim && it.isNotEmpty() }
             ?.let { CommandTrigger.instructionFor(rawText, it) }
         // A live prompt that cannot be sent — its provider wants a key and has none — becomes a plain
         // dictation, and the notice below says why the text was not reworded. It used to fail after the
@@ -2569,10 +2585,10 @@ object DictateController {
             // tapping the prompt row while recording, in tap order; then commit. [alreadyFormatted] skips
             // the rewording pass (single-call multimodal #130 already returns finished text) except for
             // the automatic snippets, which the single call leaves out.
-            val processed = if (alreadyFormatted) {
-                appendAutoApplySnippets(appContext, text)
-            } else {
-                postProcessTranscript(appContext, text)
+            val processed = when {
+                bilingualVerbatim -> text
+                alreadyFormatted -> appendAutoApplySnippets(appContext, text)
+                else -> postProcessTranscript(appContext, text)
             }
             applyPendingPrompts(appContext, processed)
         }
@@ -3856,6 +3872,7 @@ object DictateController {
         audioFile: File,
         wasLive: Boolean,
         recordedSeconds: Long,
+        source: String,
         // The history row this failure already wrote (issue #358), carried so a resend can finish it.
         historyId: Long?,
         // Keep even when the resend button is off — used for exportable failures so the recording can be
@@ -3865,7 +3882,7 @@ object DictateController {
         if (!force && !prefs.dictate.resendButton.get()) return false
         if (!audioFile.exists() || audioFile.length() == 0L) return false
         if (retained?.file != audioFile) discardRetainedAudio()
-        retained = RetainedAudio(audioFile, RetainReason.FAILED, wasLive, recordedSeconds, historyId)
+        retained = RetainedAudio(audioFile, RetainReason.FAILED, wasLive, recordedSeconds, historyId, source)
         return true
     }
 
@@ -3905,7 +3922,7 @@ object DictateController {
         // The failure it is retrying already has a history row, so this rewrites that one (#358) rather
         // than filing a second entry for the same recording — the chip and the ↻ in the History panel are
         // the same button on the same audio, and they were disagreeing about that.
-        transcribe(context, r.file, r.seconds, gate = false, replayHistoryId = r.historyId)
+        transcribe(context, r.file, r.seconds, gate = false, replayHistoryId = r.historyId, source = r.source)
     }
 
     /**
