@@ -52,6 +52,10 @@ class TranscriptionDiagnosticsTest {
         val gemini = ProviderRegistry.GEMINI.id
         val groq = ProviderRegistry.GROQ.id
         val file = DiagnosticFile(directory)
+        val silent = checkNotNull(TranscriptionEvent.create(groq, null, true, false, noSpeech = true))
+        file.append(silent)
+        assertTrue(file.read().single().noSpeech)
+        file.clear()
         file.append(checkNotNull(TranscriptionEvent.create(gemini, DictateApiException.fromHttp(503, null), false, false)))
         file.append(checkNotNull(TranscriptionEvent.create(groq, DictateApiException.fromHttp(429, null), true, false)))
         file.append(checkNotNull(TranscriptionEvent.create(groq, null, true, false)))

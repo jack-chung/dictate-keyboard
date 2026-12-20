@@ -2096,16 +2096,17 @@ object DictateController {
             var sensitiveField = true
             // Limit diagnostics to the transcription call. The outer catch also handles rewording.
             var diagnosingProvider = false
+            var recoveryProvider = fallbackAccount?.let { preset.id }
             fun recordDiagnostic(
                 failure: DictateApiException?,
-                providerId: String = preset.id,
-                fallback: Boolean = fallbackAccount != null,
+                noSpeech: Boolean = false,
             ) {
                 if (BuildConfig.FLAVOR == "custom" && isActive && source != DictateHistorySource.IMPORT &&
                     !isReplay && replayHistoryId == null
                 ) {
                     TranscriptionDiagnostics.record(
-                        appContext, providerId, failure, fallback, sensitiveField || sensitiveBeforeHandover,
+                        appContext, recoveryProvider ?: preset.id, failure, recoveryProvider != null,
+                        sensitiveField || sensitiveBeforeHandover, noSpeech,
                     )
                 }
             }
@@ -2368,7 +2369,7 @@ object DictateController {
                         // decides both the wording of a timeout and whether offering "try on-device"
                         // would be advice to do the thing that just ran out of time (#354).
                         recordDiagnostic(e)
-                        diagnosingProvider = false
+                        recoveryProvider = ProviderRegistry.LOCAL.id
                         ranOnDevice = true
                         fallbackModel = fallback.model
                         fallback.provider.transcribe(
@@ -2376,9 +2377,6 @@ object DictateController {
                         )
                         }
                     }
-                }
-                if (diagnosingProvider && fallbackAccount != null && result.text.isNotBlank()) {
-                    recordDiagnostic(null)
                 }
                 diagnosingProvider = false
                 logLatency(latencyTrace, "providerCompleted", providerStartedNanos)
@@ -2391,6 +2389,7 @@ object DictateController {
                 if (!chatAudio && !bilingualVerbatim &&
                     DictatePromptDefaults.looksLikeStylePromptEcho(result.text, transcriptionStyleBasePrompt(prefs))
                 ) {
+                    if (recoveryProvider != null) recordDiagnostic(null, noSpeech = true)
                     outcome = "promptEcho"
                     // Nothing was said, so nothing failed: take the placeholder (#358) back out rather
                     // than leaving a red row offering to re-transcribe silence.
@@ -2402,6 +2401,7 @@ object DictateController {
                     )
                     return@launch // audio is dropped by the finally block
                 }
+                if (recoveryProvider != null) recordDiagnostic(null, noSpeech = result.text.isBlank())
                 // Shared finalize: rewording/formatting + mappings + commit + stats. Reused by the
                 // realtime path (issue #128), which supplies its own already-streamed transcript.
                 val configured = HistoryEngine(account.providerId, historyProviderName, model)

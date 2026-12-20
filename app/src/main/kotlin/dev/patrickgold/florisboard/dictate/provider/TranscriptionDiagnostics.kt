@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-/** No free text, even for custom accounts. A null error denotes a fallback that returned text. */
+/** No free text, even for custom accounts. A null error denotes a fallback that responded. */
 @Serializable
 internal data class TranscriptionEvent(
     val timeMillis: Long,
@@ -19,6 +19,7 @@ internal data class TranscriptionEvent(
     val error: DictateApiException.Kind?,
     val httpStatus: Int?,
     val fallback: Boolean,
+    val noSpeech: Boolean = false,
 ) {
     enum class Provider { GEMINI, GROQ, LOCAL, OTHER }
 
@@ -33,6 +34,7 @@ internal data class TranscriptionEvent(
             failure: DictateApiException?,
             fallback: Boolean,
             sensitive: Boolean,
+            noSpeech: Boolean = false,
         ): TranscriptionEvent? {
             if (sensitive || (failure == null && !fallback)) return null
             val provider = when (providerId) {
@@ -43,7 +45,7 @@ internal data class TranscriptionEvent(
             }
             return TranscriptionEvent(
                 System.currentTimeMillis(), provider, failure?.kind,
-                failure?.httpStatus?.takeIf { it in 400..599 }, fallback,
+                failure?.httpStatus?.takeIf { it in 400..599 }, fallback, noSpeech,
             )
         }
     }
@@ -99,9 +101,10 @@ internal object TranscriptionDiagnostics {
         failure: DictateApiException?,
         fallback: Boolean,
         sensitive: Boolean,
+        noSpeech: Boolean = false,
     ) {
         if (BuildConfig.FLAVOR != "custom") return
-        val event = TranscriptionEvent.create(providerId, failure, fallback, sensitive) ?: return
+        val event = TranscriptionEvent.create(providerId, failure, fallback, sensitive, noSpeech) ?: return
         update(context) { append(event) }
     }
 }
