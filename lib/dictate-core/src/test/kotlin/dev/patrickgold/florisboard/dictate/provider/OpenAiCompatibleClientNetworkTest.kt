@@ -1469,7 +1469,7 @@ class OpenAiCompatibleClientNetworkTest : FunSpec({
         val audio = createTempFile(suffix = ".wav").toFile()
         try {
             MockWebServer().use { server ->
-                server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+                server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0").setHeader("Connection", "close"))
                 server.enqueue(MockResponse().setResponseCode(401))
                 val client = OpenAiCompatibleClient(
                     ProviderConfig(server.url("/").toString(), "test", handOverUnreachable = true),
