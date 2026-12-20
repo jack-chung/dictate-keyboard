@@ -320,11 +320,20 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
         // The provider that takes over a dictation the active transcription provider cannot handle, as a
         // provider account id; empty is off. The on-device engine (issue #104, id "local") takes over when
         // the device is offline or the request times out; any other set-up provider (issue #455) only when
-        // the active one cannot be reached at all. See TranscriptionFallback. Replaces the boolean
+        // the active one cannot be reached at all unless outage recovery is enabled. Replaces the boolean
         // `dictate__local_fallback_enabled`, which migrate() carries over as "local".
         val transcriptionFallbackId = string(
             key = "dictate__transcription_fallback",
             default = "",
+        )
+        // Consent is tied to the fallback destination. Never migrate the old Groq-only opt-in.
+        val outageFallbackId = string(
+            key = "dictate__outage_fallback_id",
+            default = "",
+        )
+        val fallbackLanguage = string(
+            key = "dictate__gemini_groq_language",
+            default = "en",
         )
 
         // Wear OS standalone (#106): when on, the paired watch is allowed to transcribe by itself and
@@ -462,14 +471,6 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
         val geminiBilingualVerbatim = boolean(
             key = "dictate__gemini_bilingual_verbatim",
             default = false,
-        )
-        val geminiGroqFallback = boolean(
-            key = "dictate__gemini_groq_fallback",
-            default = false,
-        )
-        val geminiGroqLanguage = string(
-            key = "dictate__gemini_groq_language",
-            default = "en",
         )
         // Trim long internal pauses (> ~2 s of silence) out of a recording before it's uploaded, using the
         // same local Silero VAD as the silence gate (issue #232). Every spoken segment is kept in full;

@@ -42,15 +42,19 @@ object TranscriptionFallback {
      *
      * The two kinds of fallback answer different questions. The on-device engine costs nothing and needs no
      * connection, so it takes over whenever the request failed for want of one — offline from the start,
-     * dropped halfway, or timed out — as it always has. Another provider only takes over when the active
+     * dropped halfway, or timed out — as it always has. By default a cloud provider only takes over when the active
      * one could not be reached at all ([DictateApiException.isConnectFailure]): one that was reached has
      * the audio, and sending it elsewhere then would pay for the dictation twice and throw away an answer
      * that may still be coming, the "switch after N seconds" that #391 declined.
      */
-    fun takesOver(fallbackId: String, error: DictateApiException): Boolean =
+    fun takesOver(
+        fallbackId: String,
+        error: DictateApiException,
+        allowServerErrors: Boolean = false,
+    ): Boolean =
         if (fallbackId == ProviderRegistry.LOCAL.id) {
             error.kind == DictateApiException.Kind.NETWORK || error.kind == DictateApiException.Kind.TIMEOUT
         } else {
-            error.isConnectFailure
+            fallbackId != OFF && (error.isConnectFailure || (allowServerErrors && error.isProviderOutage))
         }
 }

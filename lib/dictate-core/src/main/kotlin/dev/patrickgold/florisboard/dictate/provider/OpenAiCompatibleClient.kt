@@ -272,6 +272,7 @@ class OpenAiCompatibleClient(
     ): TranscriptionResult = try {
         transcribeByApi(request, onRetry)
     } catch (e: DictateApiException) {
+        if (request.retry == TranscriptionRetry.SINGLE_ATTEMPT || e.transcriptionJobAccepted) throw e
         if (request.vocabulary.isEmpty() || (e.httpStatus != 400 && e.httpStatus != 422)) throw e
         DictateHttpLog.warn(
             "STT model=${sanitizeForLog(request.model)} refused status=${e.httpStatus} with " +
@@ -425,15 +426,18 @@ class OpenAiCompatibleClient(
                 request = httpRequest,
                 maxRetries = OPENROUTER_TRANSCRIPTION_MAX_RETRIES,
                 onRetry = onRetry,
+                retry = request.retry,
                 diagnosticLabel = label,
             )
         } catch (e: DictateApiException) {
+            if (request.retry == TranscriptionRetry.SINGLE_ATTEMPT) throw e
             if (!shouldFallbackFromOpenRouterMultipart(e)) throw e
             DictateHttpLog.warn("$label rejected status=${e.httpStatus}; fallingBack=json")
             executeForBody(
                 request = buildOpenRouterJsonRequest(request),
                 maxRetries = OPENROUTER_TRANSCRIPTION_MAX_RETRIES,
                 onRetry = onRetry,
+                retry = request.retry,
                 diagnosticLabel = label.replace("wire=multipart", "wire=json-fallback"),
             )
         }
@@ -560,7 +564,7 @@ class OpenAiCompatibleClient(
             .headers(authHeaders())
             .post(payload.toRequestBody(JSON_MEDIA_TYPE).withUploadProgress(request.onUpload))
             .build()
-        val body = executeForBody(httpRequest, onRetry = onRetry)
+        val body = executeForBody(httpRequest, onRetry = onRetry, retry = request.retry)
         val response = decode(ChatCompletionResponseDto.serializer(), body)
         val text = response.choices.firstOrNull()?.message?.content.orEmpty()
         if (text.isBlank() && response.choices.isEmpty()) {
@@ -600,7 +604,7 @@ class OpenAiCompatibleClient(
             .build()
         val fileId = decode(
             SonioxFileDto.serializer(),
-            executeForBody(uploadRequest, onRetry = onRetry),
+            executeForBody(uploadRequest, onRetry = onRetry, retry = request.retry),
         ).id
 
         var transcriptionId: String? = null
@@ -621,7 +625,7 @@ class OpenAiCompatibleClient(
                 .build()
             val id = decode(
                 SonioxTranscriptionDto.serializer(),
-                executeForBody(createRequest, onRetry = onRetry),
+                executeForBody(createRequest, onRetry = onRetry, retry = request.retry),
             ).id
             transcriptionId = id
 
@@ -636,7 +640,7 @@ class OpenAiCompatibleClient(
                     .build()
                 val status = decode(
                     SonioxTranscriptionDto.serializer(),
-                    executeForBody(statusRequest, maxRetries = 2, onRetry = onRetry),
+                    executeForBody(statusRequest, maxRetries = 2, onRetry = onRetry, retry = request.retry),
                 )
                 when (status.status) {
                     "completed" -> break
@@ -672,9 +676,12 @@ class OpenAiCompatibleClient(
                 .build()
             val transcript = decode(
                 SonioxTranscriptDto.serializer(),
-                executeForBody(transcriptRequest, onRetry = onRetry),
+                executeForBody(transcriptRequest, onRetry = onRetry, retry = request.retry),
             )
             return TranscriptionResult(transcript.text.trim())
+        } catch (e: DictateApiException) {
+            if (transcriptionId != null && request.retry != TranscriptionRetry.DEFAULT) e.transcriptionJobAccepted = true
+            throw e
         } finally {
             // Best-effort cleanup so we don't pile up against Soniox's stored-object limits.
             transcriptionId?.let { sonioxDelete(base + "transcriptions/" + it) }
@@ -717,7 +724,7 @@ class OpenAiCompatibleClient(
             .header("xi-api-key", config.apiKey)
             .post(multipart)
             .build()
-        val body = executeForBody(httpRequest, onRetry = onRetry)
+        val body = executeForBody(httpRequest, onRetry = onRetry, retry = request.retry)
         val response = decode(TranscriptionResponseDto.serializer(), body)
         return TranscriptionResult(response.text.trim())
     }
@@ -744,7 +751,7 @@ class OpenAiCompatibleClient(
             .header("Authorization", "Token ${config.apiKey}")
             .post(audioBody)
             .build()
-        val body = executeForBody(httpRequest, onRetry = onRetry)
+        val body = executeForBody(httpRequest, onRetry = onRetry, retry = request.retry)
         val response = decode(DeepgramResponseDto.serializer(), body)
         val text = response.results?.channels?.firstOrNull()?.alternatives?.firstOrNull()?.transcript.orEmpty()
         return TranscriptionResult(text.trim())
@@ -771,7 +778,7 @@ class OpenAiCompatibleClient(
             .build()
         val uploadUrl = decode(
             AssemblyUploadDto.serializer(),
-            executeForBody(uploadRequest, onRetry = onRetry),
+            executeForBody(uploadRequest, onRetry = onRetry, retry = request.retry),
         ).uploadUrl
 
         // 2. Create the transcription job.
@@ -797,11 +804,25 @@ class OpenAiCompatibleClient(
             .build()
         val id = decode(
             AssemblyTranscriptDto.serializer(),
-            executeForBody(createRequest, onRetry = onRetry),
+            executeForBody(createRequest, onRetry = onRetry, retry = request.retry),
         ).id
 
         // 3. Poll until completed / error, bounded by the overall budget.
-        val statusUrl = base + "v2/transcript/" + id
+        return try {
+            pollAssemblyAi(base + "v2/transcript/" + id, request.retry, onRetry)
+        } catch (e: DictateApiException) {
+            // This also covers synthetic 502s for job errors returned in a successful poll.
+            if (request.retry != TranscriptionRetry.DEFAULT) e.transcriptionJobAccepted = true
+            throw e
+        }
+    }
+
+    private suspend fun pollAssemblyAi(
+        statusUrl: String,
+        retry: TranscriptionRetry,
+        onRetry: (attempt: Int) -> Unit,
+    ): TranscriptionResult {
+        val authHeader = config.apiKey
         var waitedMs = 0L
         while (true) {
             val pollRequest = Request.Builder()
@@ -811,7 +832,7 @@ class OpenAiCompatibleClient(
                 .build()
             val dto = decode(
                 AssemblyTranscriptDto.serializer(),
-                executeForBody(pollRequest, maxRetries = 2, onRetry = onRetry),
+                executeForBody(pollRequest, maxRetries = 2, onRetry = onRetry, retry = retry),
             )
             when (dto.status) {
                 "completed" -> return TranscriptionResult(dto.text.orEmpty().trim())
@@ -888,8 +909,9 @@ class OpenAiCompatibleClient(
             .post(multipart)
             .build()
         val body = try {
-            executeForBody(httpRequest, onRetry = onRetry)
+            executeForBody(httpRequest, onRetry = onRetry, retry = request.retry)
         } catch (e: DictateApiException) {
+            if (request.retry == TranscriptionRetry.SINGLE_ATTEMPT) throw e
             if (e.httpStatus != 413 && e.httpStatus != 415) throw e
             return transcribeAssemblyAiAsJob(request, onRetry, "status=${e.httpStatus}")
         }
@@ -980,7 +1002,7 @@ class OpenAiCompatibleClient(
             .header("Ocp-Apim-Subscription-Key", config.apiKey)
             .post(multipart)
             .build()
-        val body = executeForBody(httpRequest, onRetry = onRetry)
+        val body = executeForBody(httpRequest, onRetry = onRetry, retry = request.retry)
         return TranscriptionResult(azureTranscriptOf(decode(AzureTranscriptionDto.serializer(), body)))
     }
 
@@ -1024,7 +1046,7 @@ class OpenAiCompatibleClient(
             .headers(authHeaders())
             .post(multipart)
             .build()
-        val body = executeForBody(httpRequest, onRetry = onRetry)
+        val body = executeForBody(httpRequest, onRetry = onRetry, retry = request.retry)
         return TranscriptionResult(decode(TranscriptionResponseDto.serializer(), body).text.trim())
     }
 
@@ -1084,6 +1106,7 @@ class OpenAiCompatibleClient(
             return try {
                 transcribeGeminiInteractions(request, onRetry)
             } catch (e: DictateApiException) {
+                if (request.retry == TranscriptionRetry.SINGLE_ATTEMPT) throw e
                 if (!isGeminiTranscribeRefusal(e) || standIn.isEmpty()) throw e
                 DictateHttpLog.warn(
                     "Gemini STT model=${sanitizeForLog(request.model)} refused status=${e.httpStatus}; " +
@@ -1132,7 +1155,7 @@ class OpenAiCompatibleClient(
             .headers(geminiNativeHeaders())
             .post(payload.toRequestBody(JSON_MEDIA_TYPE).withUploadProgress(request.onUpload))
             .build()
-        val body = executeForBody(httpRequest, onRetry = onRetry)
+        val body = executeForBody(httpRequest, onRetry = onRetry, retry = request.retry)
         val response = decode(GeminiGenerateResponseDto.serializer(), body)
         val text = response.candidates.firstOrNull()?.content?.parts.orEmpty()
             .mapNotNull { it.text }
@@ -1161,12 +1184,14 @@ class OpenAiCompatibleClient(
         return try {
             send(request.copy(reasoningEffort = effort))
         } catch (e: DictateApiException) {
+            if (request.retry == TranscriptionRetry.SINGLE_ATTEMPT) throw e
             val aboutTheField = (e.httpStatus == 400 || e.httpStatus == 422) &&
                 e.kind in setOf(DictateApiException.Kind.UNKNOWN, DictateApiException.Kind.MODEL_UNAVAILABLE)
             if (!aboutTheField) throw e
             val answer = try {
                 send(request.copy(reasoningEffort = null))
-            } catch (_: DictateApiException) {
+            } catch (second: DictateApiException) {
+                if (request.retry == TranscriptionRetry.HAND_OVER_OUTAGE && second.isProviderOutage) throw second
                 throw e
             }
             DictateHttpLog.warn(

@@ -86,9 +86,13 @@ class DictateApiException(
     val isRetryable: Boolean
         get() = kind.isRetryable && (httpStatus == null || httpStatus !in 400..499 || httpStatus in RETRYABLE_4XX)
 
+    /** An opted-in handover must not resubmit audio when only polling or result retrieval failed. */
+    var transcriptionJobAccepted: Boolean = false
+        internal set
+
     /** Explicit provider outages only. A refusal, malformed answer or transport timeout is insufficient. */
     val isProviderOutage: Boolean
-        get() = kind == Kind.SERVER_ERROR && when (httpStatus) {
+        get() = !transcriptionJobAccepted && kind == Kind.SERVER_ERROR && when (httpStatus) {
             500, 502, 503, 504 -> true
             else -> false
         }
@@ -108,7 +112,8 @@ class DictateApiException(
      * out", while a read timeout says "timeout" or "Read timed out".
      */
     val isConnectFailure: Boolean
-        get() = httpStatus == null && generateSequence(cause) { it.cause }.take(MAX_CAUSE_DEPTH).any(::isUnreachable)
+        get() = !transcriptionJobAccepted && httpStatus == null &&
+            generateSequence(cause) { it.cause }.take(MAX_CAUSE_DEPTH).any(::isUnreachable)
 
     /**
      * The provider refused the model because it has switched it off, not because this key may not use it

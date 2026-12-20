@@ -138,6 +138,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.navigation.compose.currentBackStackEntryAsState
+import dev.patrickgold.florisboard.BuildConfig
 import dev.patrickgold.florisboard.R
 import dev.patrickgold.florisboard.lib.util.AppVersionUtils
 import dev.patrickgold.florisboard.lib.util.VersionName
@@ -1197,7 +1198,11 @@ private val WhatsNewPages65: List<WhatsNewPage> = listOf(
         icon = Icons.AutoMirrored.Filled.AltRoute,
         eyebrow = R.string.apptour65__fallback_eyebrow,
         title = R.string.apptour65__fallback_title,
-        body = R.string.apptour65__fallback_body,
+        body = if (BuildConfig.FLAVOR == "custom") {
+            R.string.apptour65__custom_fallback_body
+        } else {
+            R.string.apptour65__fallback_body
+        },
         // The fallback is chosen in the Transcription dialog at the top of the providers list.
         cta = R.string.apptour64__cta_providers,
         route = Routes.Settings.DictateProviders,

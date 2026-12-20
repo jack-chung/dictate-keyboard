@@ -40,11 +40,16 @@ and `yue-Hant-HK` hints, regardless of keyboard language. Google may still
 select another language. Google's applicable data-use terms still apply.
 
 The trial skips automatic rewording and spoken command triggers, including
-on fallback. Cloud fallback is off by default. Under Recording, custom phone
-users can allow one second upload to Groq Whisper Large V3 for fresh, non-sensitive
-keyboard or floating recordings when Gemini returns HTTP 500, 502, 503 or 504
-(#42). Choose English (default), Cantonese or automatic detection for Groq.
-Quota, authentication and connectivity failures do not trigger this route.
+on fallback. Choose a backup under AI providers → Transcription → Fallback.
+The same provider selection applies when Gemini cannot be reached. Custom phone
+users can also opt in to one fallback attempt for temporary server errors
+(HTTP 500, 502, 503 or 504) across batch providers (#42). Both services may
+receive and charge for that audio. Changing the destination requires fresh
+consent for server errors. The retired Groq switch grants no such consent.
+For bilingual cloud fallback and server errors, use the configured fallback
+model with English (default), Cantonese or automatic detection where supported.
+These routes require fresh, non-sensitive keyboard or floating input. Quota,
+authentication failures and read timeouts do not trigger a second cloud upload.
 AI providers → Transcription errors shows up to 20 local events including
 fallback outcomes (#43). Clear these separately from transcript history.
 

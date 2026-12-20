@@ -103,6 +103,7 @@ import dev.patrickgold.florisboard.app.settings.search.settingsSearchAnchor
 import dev.patrickgold.florisboard.app.FlorisPreferenceStore
 import dev.patrickgold.florisboard.app.LocalNavController
 import dev.patrickgold.florisboard.app.Routes
+import dev.patrickgold.florisboard.dictate.DictateLanguages
 import dev.patrickgold.florisboard.dictate.data.prefs.DictateLegacyMigrator
 import dev.patrickgold.florisboard.dictate.dictateProxyConfig
 import dev.patrickgold.florisboard.dictate.provider.ConnectionCheck
@@ -556,6 +557,16 @@ private fun TranscriptionProviderPreference(
         val selectionIsLocal = ProviderRegistry.byId(sel)?.transcriptionApi == TranscriptionApi.LOCAL_ONDEVICE
         // A provider cannot fall back onto itself: picking the fallback above turns it off below.
         val shownFallback = if (fallback == sel) TranscriptionFallback.OFF else fallback
+        val custom = BuildConfig.FLAVOR == "custom"
+        val cloudFallback = custom && !selectionIsLocal && shownFallback != TranscriptionFallback.OFF &&
+            shownFallback != ProviderRegistry.LOCAL.id
+        var allowOutage by remember {
+            mutableStateOf(cloudFallback && shownFallback == prefs.dictate.outageFallbackId.get())
+        }
+        var language by remember {
+            mutableStateOf(if (custom) prefs.dictate.fallbackLanguage.get() else "")
+        }
+        // Keep JetPref's default dialog scroll for the entire form, including the fallback controls.
         JetPrefAlertDialog(
             title = stringRes(R.string.dictate__providers_active_transcription),
             confirmLabel = stringRes(R.string.action__ok),
@@ -563,7 +574,15 @@ private fun TranscriptionProviderPreference(
             onConfirm = {
                 scope.launch {
                     prefs.dictate.transcriptionProviderId.set(sel)
-                    if (!selectionIsLocal) prefs.dictate.transcriptionFallbackId.set(shownFallback)
+                    if (!selectionIsLocal) {
+                        if (cloudFallback) prefs.dictate.fallbackLanguage.set(language)
+                        prefs.dictate.transcriptionFallbackId.set(shownFallback)
+                        if (custom) {
+                            prefs.dictate.outageFallbackId.set(
+                                if (cloudFallback && allowOutage) shownFallback else TranscriptionFallback.OFF,
+                            )
+                        }
+                    }
                 }
                 open = false
             },
@@ -573,7 +592,10 @@ private fun TranscriptionProviderPreference(
                 ProviderRadioList(
                     entries = entries,
                     selected = sel,
-                    onSelect = { sel = it },
+                    onSelect = {
+                        if (it == fallback) allowOutage = false
+                        sel = it
+                    },
                     onAddProvider = {
                         open = false
                         navController.navigate(Routes.Settings.DictateProvidersAdd)
@@ -585,8 +607,32 @@ private fun TranscriptionProviderPreference(
                         choices = listOf(TranscriptionFallback.OFF to stringRes(R.string.dictate__fallback_off)) +
                             fallbackChoices.filter { it.first != sel },
                         selected = shownFallback,
-                        onSelect = { fallback = it },
+                        onSelect = {
+                            if (it != fallback) allowOutage = false
+                            fallback = it
+                        },
+                        title = stringRes(R.string.dictate__fallback_title),
+                        hint = stringRes(R.string.dictate__fallback_hint),
                     )
+                    if (cloudFallback) {
+                        SwitchRow(
+                            title = stringRes(R.string.dictate__fallback_outage_title),
+                            summary = stringRes(R.string.dictate__fallback_outage_summary),
+                            checked = allowOutage,
+                            onCheckedChange = { allowOutage = it },
+                        )
+                        FallbackField(
+                            choices = listOf(
+                                "en" to stringRes(R.string.dictate__fallback_english),
+                                "yue-HK" to stringRes(R.string.dictate__fallback_cantonese),
+                                DictateLanguages.DETECT to stringRes(R.string.dictate__language_detect),
+                            ),
+                            selected = language,
+                            onSelect = { language = it },
+                            title = stringRes(R.string.dictate__fallback_language),
+                            hint = stringRes(R.string.dictate__fallback_language_hint),
+                        )
+                    }
                 }
             }
         }
@@ -632,6 +678,8 @@ private fun ProviderRadioList(
  */
 @Composable
 private fun FallbackField(
+    title: String,
+    hint: String,
     choices: List<Pair<String, String>>,
     selected: String,
     onSelect: (String) -> Unit,
@@ -644,10 +692,10 @@ private fun FallbackField(
             onValueChange = {},
             readOnly = true,
             singleLine = true,
-            label = { Text(stringRes(R.string.dictate__fallback_title)) },
+            label = { Text(title) },
             leadingIcon = { Icon(Icons.AutoMirrored.Filled.AltRoute, contentDescription = null) },
             trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = null) },
-            supportingText = { Text(stringRes(R.string.dictate__fallback_hint)) },
+            supportingText = { Text(hint) },
         )
         // As in [RegionField]: a read-only text field swallows the tap meant to open the list, so a
         // transparent layer over it opens it. It stops above the supporting line, which is not a target.
