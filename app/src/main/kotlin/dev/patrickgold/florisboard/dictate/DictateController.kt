@@ -92,6 +92,7 @@ import dev.patrickgold.florisboard.dictate.provider.TranscriptionFallback
 import dev.patrickgold.florisboard.dictate.provider.TranscriptionRequest
 import dev.patrickgold.florisboard.dictate.overlay.AccessibilitySink
 import dev.patrickgold.florisboard.dictate.overlay.DictateAccessibilityService
+import dev.patrickgold.florisboard.dictate.overlay.UndoInsertions
 import dev.patrickgold.florisboard.dictate.overlay.floatingButtonTapBuzzes
 import dev.patrickgold.florisboard.dictate.provider.chatModelFor
 import dev.patrickgold.florisboard.dictate.provider.chatModelIsPresetDefault
@@ -372,6 +373,9 @@ object DictateController {
      * cancel all carry it along without knowing about it.
      */
     private var dictationSeam = Seam.NONE
+
+    /** Distinguish fresh insertions from cancels and empty results that leave an old undo cache intact. */
+    internal val undoInsertions = UndoInsertions()
 
     /** The separator in front of the last committed dictation, so the bubble's undo takes it back too. */
     private var lastDictationLead = ""
@@ -2628,6 +2632,7 @@ object DictateController {
         var continues = false
         // What the field now ends in, separator included, when it is this dictation as written (#468).
         var inField = ""
+        val undoTarget = undoInsertions.target
         if (finalizeViaComposing) {
             // Realtime (#128): replace the live-streamed preview with the finished (reworded) result via the
             // minimal diff, then honor auto-enter — instead of committing on top of the preview.
@@ -2730,7 +2735,7 @@ object DictateController {
             TranscriptJoin.join(rawText.dropLast(text.length).trimEnd(), outputText, appContext.transcriptTighteningSymbols())
         }
         // Re-insert safety net (issue #111) + lifetime stats (issue #142) + history log (issue #140).
-        rememberLastDictation(appContext, dictated)
+        val remembered = rememberLastDictation(appContext, dictated)
         lastDictationLead = lead
         lastDictationTrail = trail
         // For the next dictation to put the stop back (#468), and only where it can: the field ends in this
@@ -2750,6 +2755,7 @@ object DictateController {
         recordHistory(appContext, dictated, originalForHistory, recordedSeconds, capture, reworded = isLive)
         discardRetainedAudio()
         if (reportSwallowedRewording(appContext)) return
+        if (remembered && inField.isNotBlank()) undoInsertions.committed(undoTarget)
         _state.value = UiState.Idle
         // Both nudges are Smartbar chips: they can only be seen, tapped and dismissed on the keyboard.
         // Arming one after a dictation that did not come from the keyboard parked the state machine in a
@@ -4248,10 +4254,11 @@ object DictateController {
      * Not for a password or incognito field, for the history's reason (#383): the pref is a file on disk,
      * and it goes into the platform backup with the rest of the settings.
      */
-    private suspend fun rememberLastDictation(appContext: Context, text: String) {
-        if (!prefs.dictate.rememberLastDictation.get() || text.isBlank()) return
-        if (isSensitiveDictationField(appContext)) return
+    private suspend fun rememberLastDictation(appContext: Context, text: String): Boolean {
+        if (!prefs.dictate.rememberLastDictation.get() || text.isBlank()) return false
+        if (isSensitiveDictationField(appContext)) return false
         prefs.dictate.lastDictation.set(text)
+        return true
     }
 
     /**
