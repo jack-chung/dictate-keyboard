@@ -97,6 +97,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.patrickgold.florisboard.BuildConfig
 import dev.patrickgold.florisboard.R
 import dev.patrickgold.florisboard.app.settings.search.settingsSearchAnchor
 import dev.patrickgold.florisboard.app.FlorisPreferenceStore
@@ -256,6 +257,7 @@ fun DictateProvidersScreen() = FlorisScreen {
                 },
                 showInfo = accounts.getOrEmpty(activeTranscriptionId).transcriptionViaChat,
             )
+            if (BuildConfig.FLAVOR == "custom") TranscriptionDiagnosticsPreference()
         }
 
         PreferenceGroup(title = stringRes(R.string.dictate__providers_manage_group)) {

@@ -88,6 +88,7 @@ import dev.patrickgold.florisboard.dictate.provider.ProviderPreset
 import dev.patrickgold.florisboard.dictate.provider.ProviderRegistry
 import dev.patrickgold.florisboard.dictate.provider.RewordingBlocker
 import dev.patrickgold.florisboard.dictate.provider.TranscriptionApi
+import dev.patrickgold.florisboard.dictate.provider.TranscriptionDiagnostics
 import dev.patrickgold.florisboard.dictate.provider.TranscriptionFallback
 import dev.patrickgold.florisboard.dictate.provider.TranscriptionRequest
 import dev.patrickgold.florisboard.dictate.overlay.AccessibilitySink
@@ -1998,6 +1999,7 @@ object DictateController {
         // (#455). It runs exactly as if it were the active provider, with its own model, key and formats,
         // and is never handed on again.
         fallbackAccount: ProviderAccount? = null,
+        sensitiveBeforeHandover: Boolean = false,
     ) {
         logLatency(latencyTrace, "transcribeEntered")
         val account = fallbackAccount ?: if (forceLocal) localTranscriptionAccount() else transcriptionAccount()
@@ -2092,6 +2094,22 @@ object DictateController {
             // A password or incognito field (#383), asked once below. True until then, so nothing is kept
             // for a field nobody has asked about.
             var sensitiveField = true
+            // Limit diagnostics to the transcription call. The outer catch also handles rewording.
+            var diagnosingProvider = false
+            fun recordDiagnostic(
+                failure: DictateApiException?,
+                providerId: String = preset.id,
+                fallback: Boolean = fallbackAccount != null,
+            ) {
+                if (BuildConfig.FLAVOR == "custom" && isActive && source != DictateHistorySource.IMPORT &&
+                    !isReplay && replayHistoryId == null
+                ) {
+                    TranscriptionDiagnostics.record(
+                        appContext, providerId, failure, fallback, sensitiveField || sensitiveBeforeHandover,
+                    )
+                }
+            }
+
             // Which engine a failure belongs to (#354). Starts as the configured one and flips when the
             // offline fallback takes over, so an error can name where it actually happened.
             var ranOnDevice = localEngine
@@ -2278,6 +2296,7 @@ object DictateController {
                     reasoningEffort = transcriptionReasoningWire(account, preset, model, chatAudio),
                 )
                 val providerStartedNanos = SystemClock.elapsedRealtimeNanos()
+                diagnosingProvider = !localEngine
                 val result = if (preset.transcriptionApi == TranscriptionApi.LOCAL_ONDEVICE) {
                     // On-device (issue #104): no HTTP client, no key; transcribe locally via sherpa-onnx.
                     // Tell the recognizer cache how long it may stay resident once idle (RAM unload).
@@ -2348,6 +2367,8 @@ object DictateController {
                         // From here on any failure is the local engine's, not the provider's — which
                         // decides both the wording of a timeout and whether offering "try on-device"
                         // would be advice to do the thing that just ran out of time (#354).
+                        recordDiagnostic(e)
+                        diagnosingProvider = false
                         ranOnDevice = true
                         fallbackModel = fallback.model
                         fallback.provider.transcribe(
@@ -2356,6 +2377,10 @@ object DictateController {
                         }
                     }
                 }
+                if (diagnosingProvider && fallbackAccount != null && result.text.isNotBlank()) {
+                    recordDiagnostic(null)
+                }
+                diagnosingProvider = false
                 logLatency(latencyTrace, "providerCompleted", providerStartedNanos)
                 // Prompt-echo guard (issue #77): on silent/unclear audio, Whisper-style models echo the
                 // transcription style prompt back verbatim (the old default was infamously returned as
@@ -2418,27 +2443,33 @@ object DictateController {
                 // a live prompt still applies. The new attempt waits for this one to finish its cleanup,
                 // which deletes scratch files whose names the new one is about to use.
                 outcome = "fallback"
-                Log.i(
-                    LATENCY_LOG_TAG,
-                    "phase=fallback to=${presetFor(h.account).id} kind=${h.error.kind} " +
-                        "cause=${h.error.cause?.javaClass?.simpleName}",
-                )
+                recordDiagnostic(h.error)
+                if (BuildConfig.FLAVOR != "custom") {
+                    Log.i(
+                        LATENCY_LOG_TAG,
+                        "phase=fallback to=${presetFor(h.account).id} kind=${h.error.kind} " +
+                            "cause=${h.error.cause?.javaClass?.simpleName}",
+                    )
+                }
                 livePromptArmed = live
                 unwindingTranscribeJob = coroutineContext[Job]
                 transcribe(
                     appContext, h.audio, recordedSeconds, gate = false,
                     isReplay = isReplay, source = source, replayHistoryId = replayHistoryId,
                     adoptHistoryId = pendingHistoryId, latencyTrace = latencyTrace, handedOver = handedOver,
-                    fallbackAccount = h.account,
+                    fallbackAccount = h.account, sensitiveBeforeHandover = sensitiveField,
                 )
             } catch (e: DictateApiException) {
                 outcome = "apiError"
-                // Diagnostics (#447): which failure it was. Provider error text never carries the transcript.
-                Log.i(
-                    LATENCY_LOG_TAG,
-                    "phase=apiError kind=${e.kind} http=${e.httpStatus} code=${e.code} " +
-                        "cause=${e.cause?.javaClass?.simpleName} msg=${e.message?.take(160)?.replace('\n', ' ')}",
-                )
+                if (diagnosingProvider) recordDiagnostic(e)
+                if (BuildConfig.FLAVOR != "custom") {
+                    // Diagnostics (#447): which failure it was. Provider error text never carries the transcript.
+                    Log.i(
+                        LATENCY_LOG_TAG,
+                        "phase=apiError kind=${e.kind} http=${e.httpStatus} code=${e.code} " +
+                            "cause=${e.cause?.javaClass?.simpleName} msg=${e.message?.take(160)?.replace('\n', ' ')}",
+                    )
+                }
                 // Read before anything below touches the state: this block catches the provider call as
                 // well as the live prompt's rewording inside finalizeAndCommit (issue #284).
                 val stage = stageOf(_state.value)
