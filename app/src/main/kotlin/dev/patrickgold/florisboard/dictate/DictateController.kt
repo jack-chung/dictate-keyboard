@@ -92,6 +92,7 @@ import dev.patrickgold.florisboard.dictate.provider.TranscriptionFallback
 import dev.patrickgold.florisboard.dictate.provider.TranscriptionRequest
 import dev.patrickgold.florisboard.dictate.overlay.AccessibilitySink
 import dev.patrickgold.florisboard.dictate.overlay.DictateAccessibilityService
+import dev.patrickgold.florisboard.dictate.overlay.UndoInsertions
 import dev.patrickgold.florisboard.dictate.overlay.floatingButtonTapBuzzes
 import dev.patrickgold.florisboard.dictate.provider.chatModelFor
 import dev.patrickgold.florisboard.dictate.provider.chatModelIsPresetDefault
@@ -374,8 +375,7 @@ object DictateController {
     private var dictationSeam = Seam.NONE
 
     /** Distinguish fresh insertions from cancels and empty results that leave an old undo cache intact. */
-    internal var undoInsertionId = 0L
-        private set
+    internal val undoInsertions = UndoInsertions()
 
     /** The separator in front of the last committed dictation, so the bubble's undo takes it back too. */
     private var lastDictationLead = ""
@@ -2632,6 +2632,7 @@ object DictateController {
         var continues = false
         // What the field now ends in, separator included, when it is this dictation as written (#468).
         var inField = ""
+        val undoTarget = undoInsertions.target
         if (finalizeViaComposing) {
             // Realtime (#128): replace the live-streamed preview with the finished (reworded) result via the
             // minimal diff, then honor auto-enter — instead of committing on top of the preview.
@@ -2754,7 +2755,7 @@ object DictateController {
         recordHistory(appContext, dictated, originalForHistory, recordedSeconds, capture, reworded = isLive)
         discardRetainedAudio()
         if (reportSwallowedRewording(appContext)) return
-        if (remembered && inField.isNotBlank()) undoInsertionId++
+        if (remembered && inField.isNotBlank()) undoInsertions.committed(undoTarget)
         _state.value = UiState.Idle
         // Both nudges are Smartbar chips: they can only be seen, tapped and dismissed on the keyboard.
         // Arming one after a dictation that did not come from the keyboard parked the state machine in a

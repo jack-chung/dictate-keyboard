@@ -157,7 +157,7 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
      * the button inside that halo exactly when it was on screen.
      */
     private val sideButtonGap get() = sdp(14)
-    private val undoOffer = BubbleUndoOffer(scope, DictateController.undoInsertionId, ::showUndo, ::hideUndo)
+    private val undoOffer = BubbleUndoOffer(scope, DictateController.undoInsertions.id, ::showUndo, ::hideUndo)
 
     /** Long-press rewording menu window. */
     private var menuView: View? = null
@@ -376,7 +376,7 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
                 // A queued busy emission must not consume an insertion that has already finished.
                 if (state == DictateController.state.value) {
                     undoOffer.update(
-                        insertion = DictateController.undoInsertionId,
+                        insertion = DictateController.undoInsertions.id,
                         eligible = added && focused && !dimmed && state is DictateController.UiState.Idle &&
                             prefs.dictate.floatingButtonUndoEnabled.get() && DictateController.hasLastDictation(),
                         keyboardShown = imeVisible,
@@ -779,7 +779,7 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
 
     // --- Undo button (shown beside the bubble right after a dictation, issue #133) ----------------
 
-    internal fun onInputTargetChanged() = undoOffer.dismiss()
+    internal fun onInputTargetChanged() = undoOffer.targetChanged(DictateController.undoInsertions)
 
     private fun showUndo() {
         if (undoAdded) return

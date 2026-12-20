@@ -79,4 +79,24 @@ class BubbleUndoOfferTest {
         assertFalse(shown)
         assertEquals(2, offers)
     }
+
+    @Test
+    fun `changing fields during a write or before idle delivery discards the previous offer`() = runTest {
+        val writes = UndoInsertions()
+        val undo = BubbleUndoOffer(this, writes.id, ::show, ::hide)
+        val original = writes.target
+        undo.targetChanged(writes)
+        writes.committed(original)
+        undo.update(writes.id, eligible = true, keyboardShown = true)
+        assertFalse(shown)
+        writes.committed(writes.target)
+        undo.targetChanged(writes)
+        undo.update(writes.id, eligible = true, keyboardShown = true)
+        assertFalse(shown)
+        writes.committed(writes.target)
+        undo.update(writes.id, eligible = true, keyboardShown = true)
+        assertTrue(shown)
+        undo.targetChanged(writes)
+        assertFalse(shown)
+    }
 }

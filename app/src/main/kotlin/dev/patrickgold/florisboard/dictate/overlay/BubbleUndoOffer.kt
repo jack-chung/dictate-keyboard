@@ -5,6 +5,20 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** Main-thread markers only. Never retain a field, its content or an accessibility node. */
+internal class UndoInsertions {
+    var target = 0L
+        private set
+    var id = 0L
+        private set
+
+    fun targetChanged() { target++ }
+
+    fun committed(startTarget: Long) {
+        if (startTarget == target) id++
+    }
+}
+
 /** A single opportunity per insertion, independent of bubble fade. All calls run on the main scope. */
 internal class BubbleUndoOffer(
     private val scope: CoroutineScope,
@@ -32,6 +46,13 @@ internal class BubbleUndoOffer(
             }
             show()
         }
+    }
+
+    fun targetChanged(insertions: UndoInsertions) {
+        insertions.targetChanged()
+        // An Idle emission from the previous field may still be queued.
+        lastInsertion = insertions.id
+        dismiss()
     }
 
     fun dismiss() {
