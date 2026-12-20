@@ -463,6 +463,14 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
             key = "dictate__gemini_bilingual_verbatim",
             default = false,
         )
+        val geminiGroqFallback = boolean(
+            key = "dictate__gemini_groq_fallback",
+            default = false,
+        )
+        val geminiGroqLanguage = string(
+            key = "dictate__gemini_groq_language",
+            default = "en",
+        )
         // Trim long internal pauses (> ~2 s of silence) out of a recording before it's uploaded, using the
         // same local Silero VAD as the silence gate (issue #232). Every spoken segment is kept in full;
         // only the dead time between them is collapsed, so a dictation with big gaps sends less audio (less

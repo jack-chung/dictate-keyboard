@@ -91,6 +91,7 @@ import dev.patrickgold.florisboard.dictate.provider.TranscriptionApi
 import dev.patrickgold.florisboard.dictate.provider.TranscriptionDiagnostics
 import dev.patrickgold.florisboard.dictate.provider.TranscriptionFallback
 import dev.patrickgold.florisboard.dictate.provider.TranscriptionRequest
+import dev.patrickgold.florisboard.dictate.provider.TranscriptionRetry
 import dev.patrickgold.florisboard.dictate.overlay.AccessibilitySink
 import dev.patrickgold.florisboard.dictate.overlay.DictateAccessibilityService
 import dev.patrickgold.florisboard.dictate.overlay.UndoInsertions
@@ -122,6 +123,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -2081,6 +2083,9 @@ object DictateController {
         inFlightResend = null
         // Live prompt is consumed by this transcription only (the next recording is normal again).
         val live = livePromptArmed
+        val groqTarget = outputTarget
+        val allowGroq = bilingualVerbatim && gate && !live && groqTarget != OutputTarget.RECOGNITION_SERVICE &&
+            prefs.dictate.geminiGroqFallback.get()
         livePromptArmed = false
         val unwinding = unwindingTranscribeJob
         unwindingTranscribeJob = null
@@ -2116,6 +2121,7 @@ object DictateController {
             // The on-device model that offline fallback ran, for the history to name instead of the
             // provider that failed (#457). Null while the configured engine is the one answering.
             var fallbackModel: String? = null
+            var usedGroq: GroqOutageFallback? = null
             // The file actually uploaded. Normally the original recording; the silence trimmer (#232) may
             // swap in a shorter copy, while history/retention/cleanup keep referencing the original audioFile.
             var uploadFile = audioFile
@@ -2135,7 +2141,7 @@ object DictateController {
                 unwinding?.join()
                 // Asked once, before anything leaves the phone, and by the field the dictation is for. A stop
                 // comes later, often from another app (#437), and the history rows below are decided now too.
-                sensitiveField = isSensitiveDictationField(appContext)
+                sensitiveField = isSensitiveDictationField(appContext, unknownSensitive = allowGroq)
                 if (!sensitiveField) {
                     inFlightResend = RetainedAudio(
                         audioFile, RetainReason.FAILED, live, recordedSeconds, source = source,
@@ -2276,10 +2282,22 @@ object DictateController {
                         logLatency(latencyTrace, "audioConverted")
                     }
                 }
+                // Only fresh batch captures use the gate. Imports, resends, replays and realtime
+                // recovery all bypass it. Gemini's WAV/M4A upload fits Groq's larger limit.
+                val groq = GroqOutageFallback.resolve(
+                    enabled = allowGroq,
+                    bilingual = bilingualVerbatim,
+                    regularCapture = outputTarget == groqTarget && !chatAudio &&
+                        uploadFile.length() in 1L..ProviderRegistry.maxUploadBytes(ProviderRegistry.GROQ.id),
+                    sensitive = sensitiveField,
+                    account = prefs.dictate.providerAccounts.get()[ProviderRegistry.GROQ.id],
+                    language = prefs.dictate.geminiGroqLanguage.get(),
+                )
                 val request = TranscriptionRequest(
                     audioFile = uploadFile,
                     model = model,
                     bilingualVerbatim = bilingualVerbatim,
+                    retry = if (groq == null) TranscriptionRetry.DEFAULT else TranscriptionRetry.HAND_OVER_OUTAGE,
                     // Null for "detect" so the provider auto-detects; otherwise the chosen code. For the
                     // chat-audio path the language goes into the instruction (readable name) instead.
                     language = if (chatAudio) null else prefs.dictate.activeInputLanguage.get()
@@ -2343,37 +2361,57 @@ object DictateController {
                                 request.copy(audioFile = packedFrom!!),
                                 onRetry = { attempt -> setTranscribing(attempt, via = via) },
                             )
+                        } else if (groq != null && e.isProviderOutage) {
+                            // The original field and the field at handover must both allow disclosure.
+                            // Recheck consent and account in case settings changed during the request.
+                            if (isSensitiveDictationField(appContext, unknownSensitive = true) || outputTarget != groqTarget ||
+                                !prefs.dictate.geminiGroqFallback.get() ||
+                                !prefs.dictate.geminiBilingualVerbatim.get() ||
+                                prefs.dictate.providerAccounts.get()[ProviderRegistry.GROQ.id] != groq.account
+                            ) throw e
+                            ensureActive()
+                            recordDiagnostic(e)
+                            usedGroq = groq
+                            setTranscribing(via = ProviderRegistry.GROQ.displayName)
+                            Toast.makeText(appContext, R.string.dictate__gemini_groq_notice, Toast.LENGTH_SHORT).show()
+                            OpenAiCompatibleClient.from(
+                                ProviderRegistry.GROQ, groq.account.apiKey,
+                                proxy = prefs.dictate.dictateProxyConfig(),
+                                trustUserCerts = groq.account.trustUserCerts,
+                                clientCertAlias = groq.account.clientCertAlias,
+                                timeoutSeconds = prefs.dictate.requestTimeout.get().toLong(),
+                            ).transcribe(groq.request(uploadFile, transcriptionStylePrompt(prefs, groq.language)))
                         } else {
-                        // Another provider takes over a server that could not be reached at all (#455). It
-                        // gets the recording as it was, not this provider's packed or sped-up copy, and runs
-                        // through this same path from the top, so its own model, formats and limits apply.
-                        if (fallbackId != null && fallbackId != ProviderRegistry.LOCAL.id &&
-                            TranscriptionFallback.takesOver(fallbackId, e)
-                        ) {
-                            fallbackCopyOf(appContext, audioFile)?.let { copy ->
-                                throw FallbackHandOver(prefs.dictate.providerAccounts.get().getOrEmpty(fallbackId), copy, e)
+                            // Another provider takes over a server that could not be reached at all (#455). It
+                            // gets the recording as it was, not this provider's packed or sped-up copy, and runs
+                            // through this same path from the top, so its own model, formats and limits apply.
+                            if (fallbackId != null && fallbackId != ProviderRegistry.LOCAL.id &&
+                                TranscriptionFallback.takesOver(fallbackId, e)
+                            ) {
+                                fallbackCopyOf(appContext, audioFile)?.let { copy ->
+                                    throw FallbackHandOver(prefs.dictate.providerAccounts.get().getOrEmpty(fallbackId), copy, e)
+                                }
                             }
-                        }
-                        // Offline fallback (#104): the cloud call failed because we're offline (after its
-                        // retries) — transcribe on-device with the downloaded model instead of erroring.
-                        val fallback = (if (fallbackId == ProviderRegistry.LOCAL.id) localFallbackProvider(appContext, e) else null)
-                            ?: throw e
-                        LocalTranscriptionProvider.setIdleUnloadMillis(
-                            prefs.dictate.localModelUnloadMinutes.get() * 60_000L,
-                        )
-                        // Sped-up audio (#272) is for the provider that charges by the second, not for the
-                        // engine on this phone: the fallback gets the recording as it was.
-                        setTranscribing(localModel = fallback.model)
-                        // From here on any failure is the local engine's, not the provider's — which
-                        // decides both the wording of a timeout and whether offering "try on-device"
-                        // would be advice to do the thing that just ran out of time (#354).
-                        recordDiagnostic(e)
-                        diagnosingProvider = false
-                        ranOnDevice = true
-                        fallbackModel = fallback.model
-                        fallback.provider.transcribe(
-                            localFallbackFile?.let { request.copy(audioFile = it) } ?: request,
-                        )
+                            // Offline fallback (#104): the cloud call failed because we're offline (after its
+                            // retries) — transcribe on-device with the downloaded model instead of erroring.
+                            val fallback = (if (fallbackId == ProviderRegistry.LOCAL.id) localFallbackProvider(appContext, e) else null)
+                                ?: throw e
+                            LocalTranscriptionProvider.setIdleUnloadMillis(
+                                prefs.dictate.localModelUnloadMinutes.get() * 60_000L,
+                            )
+                            // Sped-up audio (#272) is for the provider that charges by the second, not for the
+                            // engine on this phone: the fallback gets the recording as it was.
+                            setTranscribing(localModel = fallback.model)
+                            // From here on any failure is the local engine's, not the provider's — which
+                            // decides both the wording of a timeout and whether offering "try on-device"
+                            // would be advice to do the thing that just ran out of time (#354).
+                            recordDiagnostic(e)
+                            diagnosingProvider = false
+                            ranOnDevice = true
+                            fallbackModel = fallback.model
+                            fallback.provider.transcribe(
+                                localFallbackFile?.let { request.copy(audioFile = it) } ?: request,
+                            )
                         }
                     }
                 }
@@ -2388,8 +2426,9 @@ object DictateController {
                 // echoed, treat it as no speech and drop it instead of dumping the prompt into the field.
                 // Skipped for the chat-audio path, whose prompt is an instruction, not a Whisper style hint.
                 // Verbatim Interactions never receives the style prompt, so a match can be genuine speech.
-                if (!chatAudio && !bilingualVerbatim &&
-                    DictatePromptDefaults.looksLikeStylePromptEcho(result.text, transcriptionStyleBasePrompt(prefs))
+                val promptLanguage = usedGroq?.language ?: prefs.dictate.activeInputLanguage.get()
+                if (!chatAudio && (!bilingualVerbatim || usedGroq != null) &&
+                    DictatePromptDefaults.looksLikeStylePromptEcho(result.text, transcriptionStyleBasePrompt(prefs, promptLanguage))
                 ) {
                     outcome = "promptEcho"
                     // Nothing was said, so nothing failed: take the placeholder (#358) back out rather
@@ -2402,13 +2441,16 @@ object DictateController {
                     )
                     return@launch // audio is dropped by the finally block
                 }
+                if (usedGroq != null && result.text.isNotBlank()) {
+                    recordDiagnostic(null, ProviderRegistry.GROQ.id, fallback = true)
+                }
                 // Shared finalize: rewording/formatting + mappings + commit + stats. Reused by the
                 // realtime path (issue #128), which supplies its own already-streamed transcript.
                 val configured = HistoryEngine(account.providerId, historyProviderName, model)
                 val capture = HistoryCapture(
                     audioFile = audioFile,
-                    engine = fallbackModel?.let { configured.fellBackTo(onDeviceHistoryEngine(it)) } ?: configured,
-                    language = historyLanguage,
+                    engine = usedGroq?.engine ?: fallbackModel?.let { configured.fellBackTo(onDeviceHistoryEngine(it)) } ?: configured,
+                    language = usedGroq?.language?.takeUnless { it == DictateLanguages.DETECT } ?: historyLanguage,
                     source = historySource,
                     isReplay = isReplay,
                     replayHistoryId = replayHistoryId,
@@ -2461,7 +2503,10 @@ object DictateController {
                 )
             } catch (e: DictateApiException) {
                 outcome = "apiError"
-                if (diagnosingProvider) recordDiagnostic(e)
+                if (diagnosingProvider) {
+                    if (usedGroq != null) recordDiagnostic(e, ProviderRegistry.GROQ.id, fallback = true)
+                    else recordDiagnostic(e)
+                }
                 if (BuildConfig.FLAVOR != "custom") {
                     // Diagnostics (#447): which failure it was. Provider error text never carries the transcript.
                     Log.i(
@@ -4386,6 +4431,7 @@ object DictateController {
                     originalText = originalText,
                     keepAudio = prefs.dictate.historyAudioRetention.get(),
                     engine = capture.engine,
+                    language = capture.language,
                 )
             }
             return
@@ -4485,14 +4531,14 @@ object DictateController {
      * says `isPassword`. The voice IME passes its field's answer in [startRecognition]. An app asking
      * Android's speech recognition says nothing about what the words are for, so that request is logged.
      */
-    private suspend fun isSensitiveDictationField(context: Context): Boolean = when (outputTarget) {
+    private suspend fun isSensitiveDictationField(context: Context, unknownSensitive: Boolean = false): Boolean = when (outputTarget) {
         OutputTarget.IME -> runCatching {
             val state = context.keyboardManager().value.activeState
             state.isIncognitoMode || state.keyVariation == KeyVariation.PASSWORD
-        }.getOrDefault(false)
+        }.getOrDefault(unknownSensitive)
         // Off the main thread like every other accessibility round trip (see [writeToSink]).
         OutputTarget.OVERLAY -> withContext(Dispatchers.IO) {
-            runCatching { DictateAccessibilityService.focusedFieldIsPassword() }.getOrDefault(false)
+            runCatching { DictateAccessibilityService.focusedFieldIsPassword(unknownSensitive) }.getOrDefault(unknownSensitive)
         }
         OutputTarget.RECOGNITION_SERVICE -> recognitionFieldSensitive
     }

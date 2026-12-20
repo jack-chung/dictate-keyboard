@@ -459,6 +459,22 @@ fun DictateRecordingScreen() = FlorisScreen {
                 title = stringRes(R.string.dictate__gemini_bilingual_title),
                 summary = stringRes(R.string.dictate__gemini_bilingual_summary),
             )
+            SwitchPreference(
+                prefs.dictate.geminiGroqFallback,
+                title = stringRes(R.string.dictate__gemini_groq_title),
+                summary = stringRes(R.string.dictate__gemini_groq_summary),
+                enabledIf = { prefs.dictate.geminiBilingualVerbatim isEqualTo true },
+            )
+            ListPreference(
+                prefs.dictate.geminiGroqLanguage,
+                title = stringRes(R.string.dictate__gemini_groq_language),
+                enabledIf = { prefs.dictate.geminiGroqFallback isEqualTo true },
+                entries = listPrefEntries {
+                    entry(key = "en", label = stringRes(R.string.dictate__gemini_groq_english))
+                    entry(key = "yue-HK", label = stringRes(R.string.dictate__gemini_groq_cantonese))
+                    entry(key = DictateLanguages.DETECT, label = stringRes(R.string.dictate__language_detect))
+                },
+            )
         }
         // Sibling of the trimmer above (#272): that one removes the pauses, this one shortens the speech
         // itself. The summary carries the saving, and past the tested rate it says what it costs.

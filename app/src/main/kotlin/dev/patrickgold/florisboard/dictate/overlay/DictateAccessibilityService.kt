@@ -1170,7 +1170,7 @@ class DictateAccessibilityService : AccessibilityService() {
      * Whether the field a dictation goes into is a password field (#383), so that it stays out of the
      * history. The node says so itself; a field this service cannot name answers no.
      */
-    private fun focusedFieldIsPasswordNow(): Boolean = dictationTarget()?.isPassword == true
+    private fun focusedFieldIsPasswordNow(): Boolean? = dictationTarget()?.isPassword
 
     /** The selected text in the focused editable field, or empty when nothing is selected. */
     private fun selectedTextOfFocused(): String {
@@ -1566,7 +1566,8 @@ class DictateAccessibilityService : AccessibilityService() {
         fun fullText(): String = instance?.fullTextOfFocused() ?: ""
 
         /** Whether the focused field is a password field; false when the service is unavailable. */
-        fun focusedFieldIsPassword(): Boolean = instance?.focusedFieldIsPasswordNow() ?: false
+        fun focusedFieldIsPassword(unknownSensitive: Boolean = false): Boolean =
+            instance?.focusedFieldIsPasswordNow() ?: unknownSensitive
 
         /** Selects the whole focused field; false when the service is unavailable. */
         fun selectAll(): Boolean = instance?.selectAllInFocused() ?: false

@@ -39,8 +39,16 @@ uses the Interactions API with verbatim mode, `store=false` and both `en-US`
 and `yue-Hant-HK` hints, regardless of keyboard language. Google may still
 select another language. Google's applicable data-use terms still apply.
 
-The trial skips automatic rewording, spoken command triggers and automatic
-cloud fallback. Tapped prompts remain available. Switch back to Groq to use
+The trial skips automatic rewording and spoken command triggers, including
+on fallback. Cloud fallback is off by default. Under Recording, custom phone
+users can allow one second upload to Groq Whisper Large V3 for fresh, non-sensitive
+keyboard or floating recordings when Gemini returns HTTP 500, 502, 503 or 504
+(#42). Choose English (default), Cantonese or automatic detection for Groq.
+Quota, authentication and connectivity failures do not trigger this route.
+AI providers → Transcription errors shows up to 20 local events including
+fallback outcomes (#43). Clear these separately from transcript history.
+
+Tapped prompts remain available. Switch back to Groq to use
 the previous workflow. Test ordinary floating dictation with Gboard set to
 English, including mixed phrases, questions, and pauses both inside and
 between sentences. Measure stop-to-insertion time and check the actual route.

@@ -89,6 +89,9 @@ data class ChatResult(
     val usage: TokenUsage?,
 )
 
+/** Application retries for the two legs of an opt-in provider handover. */
+enum class TranscriptionRetry { DEFAULT, HAND_OVER_OUTAGE, SINGLE_ATTEMPT }
+
 data class TranscriptionRequest(
     val audioFile: File,
     val model: String,
@@ -118,6 +121,7 @@ data class TranscriptionRequest(
     val reasoningEffort: String? = null,
     /** Custom phone trial. Opt in explicitly and only for Gemini Transcribe 1. */
     val bilingualVerbatim: Boolean = false,
+    val retry: TranscriptionRetry = TranscriptionRetry.DEFAULT,
     /**
      * Called while the audio is going out, with the bytes sent and the total (issue #337).
      *

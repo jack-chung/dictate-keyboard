@@ -1485,6 +1485,63 @@ class OpenAiCompatibleClientNetworkTest : FunSpec({
     )
     val geminiText = """{"candidates":[{"content":{"parts":[{"text":"Hallo Welt"}]}}]}"""
 
+    test("only transient server errors qualify as provider outages") {
+        for (status in listOf(400, 401, 403, 404, 408, 413, 429, 501, 505)) {
+            DictateApiException.fromHttp(status, "busy").isProviderOutage shouldBe false
+        }
+        for (message in listOf("invalid api key", "quota exhausted", "unsupported format")) {
+            DictateApiException.fromHttp(503, message).isProviderOutage shouldBe false
+        }
+        DictateApiException.fromIo(java.net.SocketTimeoutException()).isProviderOutage shouldBe false
+        DictateApiException(DictateApiException.Kind.SERVER_ERROR).isProviderOutage shouldBe false
+    }
+
+    test("bilingual outage handover and single multipart attempt skip application retries") {
+        val audio = createTempFile(suffix = ".wav").toFile()
+        try {
+            MockWebServer().use { server ->
+                val gemini = geminiClient(server)
+                val whisper = OpenAiCompatibleClient(
+                    ProviderConfig(baseUrl = server.url("/openai/v1/").toString(), apiKey = "test"),
+                )
+                // A second upload for either leg immediately fails the test instead of waiting
+                // for the mock server to receive another response to send.
+                for (status in listOf(500, 502, 503, 504)) {
+                    server.enqueue(MockResponse().setResponseCode(status).setHeader("Retry-After", "0"))
+                    server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+                }
+                server.enqueue(MockResponse().setResponseCode(401))
+                for (status in listOf(500, 502, 503, 504)) {
+                    val primary = TranscriptionRequest(
+                        audio, "gemini-transcribe-1", bilingualVerbatim = true,
+                        retry = TranscriptionRetry.HAND_OVER_OUTAGE,
+                    )
+                    val secondary = TranscriptionRequest(
+                        audio, "whisper-large-v3", language = "en", prompt = "style",
+                        retry = TranscriptionRetry.SINGLE_ATTEMPT,
+                    )
+                    val retries = mutableListOf<Int>()
+                    val failure = shouldThrow<DictateApiException> { gemini.transcribe(primary) { retries += it } }
+                    failure.isProviderOutage shouldBe true
+                    failure.httpStatus shouldBe status
+                    shouldThrow<DictateApiException> { whisper.transcribe(secondary) { retries += it } }
+                        .httpStatus shouldBe 503
+                    retries shouldBe emptyList()
+                    server.takeRequest().path shouldBe "/v1beta/interactions"
+                    val upload = server.takeRequest()
+                    upload.path shouldBe "/openai/v1/audio/transcriptions"
+                    val body = upload.body.readUtf8()
+                    body shouldContain "whisper-large-v3"
+                    body shouldContain "style"
+                    body shouldNotContain "gemini"
+                }
+                server.requestCount shouldBe 8
+            }
+        } finally {
+            audio.delete()
+        }
+    }
+
     test("bilingual Gemini dictation sends verbatim with both hints even with a fixed keyboard language") {
         val audio = createTempFile(suffix = ".wav").toFile()
         try {

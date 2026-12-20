@@ -86,6 +86,13 @@ class DictateApiException(
     val isRetryable: Boolean
         get() = kind.isRetryable && (httpStatus == null || httpStatus !in 400..499 || httpStatus in RETRYABLE_4XX)
 
+    /** Explicit provider outages only. A refusal, malformed answer or transport timeout is insufficient. */
+    val isProviderOutage: Boolean
+        get() = kind == Kind.SERVER_ERROR && when (httpStatus) {
+            500, 502, 503, 504 -> true
+            else -> false
+        }
+
     /**
      * Whether no connection to the provider could be made at all: the name did not resolve, nothing
      * listened on the port, there was no route, or the connection attempt timed out (#455).

@@ -113,7 +113,7 @@ interface DictateHistoryDao {
     // engine is rewritten with it for the same reason: the text now comes from this run's (issue #457).
     @Query(
         "UPDATE $DICTATE_HISTORY_TABLE SET text = :text, originalText = :originalText, " +
-            "providerId = :providerId, providerName = :providerName, model = :model, failed = 0 " +
+            "providerId = :providerId, providerName = :providerName, model = :model, language = COALESCE(:language, language), failed = 0 " +
             "WHERE ${BaseColumns._ID} = :id"
     )
     suspend fun updateText(
@@ -123,6 +123,7 @@ interface DictateHistoryDao {
         providerId: String,
         providerName: String,
         model: String,
+        language: String?,
     )
 
     @Query("UPDATE $DICTATE_HISTORY_TABLE SET pinned = :pinned WHERE ${BaseColumns._ID} = :id")
@@ -315,11 +316,13 @@ object DictateHistoryStore {
         text: String,
         originalText: String,
         engine: HistoryEngine,
+        language: String? = null,
     ) = updateText(
         id, text, originalText,
         providerId = engine.providerId,
         providerName = engine.providerName.ifBlank { engine.providerId },
         model = engine.model,
+        language = language,
     )
 
     /**
@@ -340,10 +343,11 @@ object DictateHistoryStore {
         originalText: String = "",
         keepAudio: Boolean,
         engine: HistoryEngine,
+        language: String? = null,
     ) {
         if (text.isBlank()) return
         val dao = db(context).dao()
-        dao.updateText(id, text, originalText, engine)
+        dao.updateText(id, text, originalText, engine, language)
         if (!keepAudio) {
             dao.getById(id)?.audioPath?.let { runCatching { File(it).delete() } }
             dao.clearAudio(id)

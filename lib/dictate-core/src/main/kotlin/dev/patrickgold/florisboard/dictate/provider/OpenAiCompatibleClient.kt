@@ -335,7 +335,7 @@ class OpenAiCompatibleClient(
                 VocabularyField.MISTRAL.fit(request.vocabulary).forEach { addFormDataPart("context_bias", it) }
             }
         }
-        val body = executeForBody(httpRequest, onRetry = onRetry)
+        val body = executeForBody(httpRequest, onRetry = onRetry, retry = request.retry)
         val response = decode(TranscriptionResponseDto.serializer(), body)
         return TranscriptionResult(response.text.trim())
     }
@@ -1234,7 +1234,7 @@ class OpenAiCompatibleClient(
             .headers(geminiNativeHeaders())
             .post(payload.toRequestBody(JSON_MEDIA_TYPE).withUploadProgress(request.onUpload))
             .build()
-        val body = executeForBody(httpRequest, onRetry = onRetry)
+        val body = executeForBody(httpRequest, onRetry = onRetry, retry = request.retry)
         return TranscriptionResult(transcriptOf(decode(GeminiInteractionResponseDto.serializer(), body)).trim())
     }
 
@@ -1530,7 +1530,19 @@ class OpenAiCompatibleClient(
         maxRetries: Int = 3,
         onRetry: (attempt: Int) -> Unit = {},
         diagnosticLabel: String? = null,
+        retry: TranscriptionRetry = TranscriptionRetry.DEFAULT,
     ): String {
+        // OkHttp can replay a POST internally (e.g. a 503 with Retry-After: 0). Keep control
+        // over both uploads here, including when a redirect would replay the audio elsewhere.
+        val body = request.body
+        val outgoing = if (retry == TranscriptionRetry.DEFAULT || body == null) request else {
+            request.newBuilder().method(request.method, object : RequestBody() {
+                override fun contentType() = body.contentType()
+                override fun contentLength() = body.contentLength()
+                override fun isOneShot() = true
+                override fun writeTo(sink: okio.BufferedSink) = body.writeTo(sink)
+            }).build()
+        }
         var attempt = 0
         // From the first attempt on, so that the pauses between attempts count as the waiting they are.
         val firstStartedNanos = System.nanoTime()
@@ -1540,7 +1552,7 @@ class OpenAiCompatibleClient(
                 DictateHttpLog.info("$it applicationAttempt=${attempt + 1} started")
             }
             try {
-                return executeOnce(request).also {
+                return executeOnce(outgoing).also {
                     diagnosticLabel?.let { label ->
                         DictateHttpLog.info(
                             "$label applicationAttempt=${attempt + 1} completedMs=${elapsedMillis(startedNanos)}",
@@ -1572,6 +1584,9 @@ class OpenAiCompatibleClient(
                 val withinBudget = elapsedMillis(firstStartedNanos) < attemptBudgetMillis
                 // A server nobody could connect to is handed on at once when another provider is waiting for
                 // it (#455): the next attempt would find it just as unreachable, three seconds later.
+                if (retry == TranscriptionRetry.SINGLE_ATTEMPT ||
+                    (retry == TranscriptionRetry.HAND_OVER_OUTAGE && mapped.isProviderOutage)
+                ) throw mapped
                 val handedOn = config.handOverUnreachable && mapped.isConnectFailure
                 if (mapped.isRetryable && !handedOn && attempt < maxRetries && withinBudget) {
                     attempt++
