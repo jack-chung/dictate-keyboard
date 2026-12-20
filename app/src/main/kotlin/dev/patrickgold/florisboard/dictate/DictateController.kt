@@ -1659,7 +1659,9 @@ object DictateController {
             selected != ProviderRegistry.LOCAL.id && !livePromptArmed && seedAccumulatedMs == 0L &&
             carryOverAudio == null && outputTarget != OutputTarget.RECOGNITION_SERVICE
         ) {
-            FallbackCapture(outputTarget, selected, prefs.dictate.outageFallbackId.get()).also { capture ->
+            FallbackCapture(
+                outputTarget, prefs.dictate.providerAccounts.get().getOrEmpty(selected), prefs.dictate.outageFallbackId.get(),
+            ).also { capture ->
                 scope.launch {
                     capture.startAllowed = !isSensitiveDictationField(appContext, unknownSensitive = true)
                 }
@@ -1901,7 +1903,8 @@ object DictateController {
         logLatency(latencyTrace, "audioRoutingCleaned", routingCleanupStartedNanos)
         val carry = carryOverAudio
         val fresh = fallbackCapture?.takeIf {
-            it.allows(outputTarget, carry != null, prefs.dictate.transcriptionFallbackId.get())
+            val selected = prefs.dictate.transcriptionFallbackId.get()
+            it.allows(outputTarget, carry != null, prefs.dictate.providerAccounts.get().getOrEmpty(selected))
         }
         fallbackCapture = null
         carryOverAudio = null
@@ -2023,13 +2026,12 @@ object DictateController {
         // The fallback provider this dictation was handed to because the active one could not be reached
         // (#455). It runs exactly as if it were the active provider, with its own model, key and formats,
         // and is never handed on again.
-        fallbackAccount: ProviderAccount? = null,
-        sensitiveBeforeHandover: Boolean = false,
+        handover: FallbackHandOver? = null,
         fresh: FallbackCapture? = null,
-        fallbackCheck: FallbackCheck? = null,
-        fallbackError: DictateApiException? = null,
     ) {
         logLatency(latencyTrace, "transcribeEntered")
+        val fallbackAccount = handover?.check?.account
+        val fallbackCheck = handover?.check?.takeIf { it.guarded }
         val account = fallbackAccount ?: if (forceLocal) localTranscriptionAccount() else transcriptionAccount()
         val apiKey = account.apiKey
         val preset = presetFor(account)
@@ -2141,7 +2143,7 @@ object DictateController {
                 ) {
                     TranscriptionDiagnostics.record(
                         appContext, recoveryProvider ?: preset.id, failure, recoveryProvider != null,
-                        sensitiveField || sensitiveBeforeHandover, noSpeech,
+                        sensitiveField || handover?.sensitive == true, noSpeech,
                     )
                 }
             }
@@ -2172,8 +2174,8 @@ object DictateController {
                 // Asked once, before anything leaves the phone, and by the field the dictation is for. A stop
                 // comes later, often from another app (#437), and the history rows below are decided now too.
                 sensitiveField = isSensitiveDictationField(appContext, unknownSensitive = guarded || fallbackCheck != null)
-                if (fallbackCheck != null && !fallbackStillAllowed(fallbackCheck, sensitiveField)) {
-                    throw checkNotNull(fallbackError)
+                if (handover != null && !fallbackStillAllowed(handover.check, sensitiveField)) {
+                    throw handover.error
                 }
                 if (!sensitiveField) {
                     inFlightResend = RetainedAudio(
@@ -2372,15 +2374,19 @@ object DictateController {
                         handOverUnreachable = fallbackId != null && canConnectFallback,
                     )
                     val onRetry: (Int) -> Unit = { attempt -> setTranscribing(attempt, via = via) }
-                    if (fallbackCheck != null) {
-                        val sensitive = isSensitiveDictationField(appContext, unknownSensitive = true)
+                    if (handover != null) {
+                        val sensitive = handover.check.guarded && isSensitiveDictationField(appContext, unknownSensitive = true)
                         ensureActive()
-                        if (!fallbackStillAllowed(fallbackCheck, sensitive)) {
+                        if (!fallbackStillAllowed(handover.check, sensitive)) {
                             diagnosingProvider = false
-                            throw checkNotNull(fallbackError)
+                            throw handover.error
                         }
-                        Toast.makeText(appContext, appContext.getString(R.string.dictate__fallback_notice, via), Toast.LENGTH_SHORT).show()
+                        if (handover.check.guarded) {
+                            val message = appContext.getString(R.string.dictate__fallback_notice, via)
+                            Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
+                        }
                     }
+                    var retriedFormat = false
                     try {
                         try {
                             client.transcribe(request, onRetry = onRetry)
@@ -2389,23 +2395,20 @@ object DictateController {
                             if (packedFrom == null || e.kind != DictateApiException.Kind.FORMAT_NOT_SUPPORTED ||
                                 e.transcriptionJobAccepted || fallbackCheck != null
                             ) throw e
+                            retriedFormat = true
                             client.transcribe(request.copy(audioFile = packedFrom!!), onRetry = onRetry)
                         }
                     } catch (e: DictateApiException) {
                         // One handover (#455). The selected account prepares its own model, format and credentials.
-                        if (cloud != null && canConnectFallback &&
+                        if (cloud != null && canConnectFallback && !(retriedFormat && e.isConnectFailure) &&
                             TranscriptionFallback.takesOver(cloud.providerId, e, allowOutage)
                         ) {
-                            val check = if (bilingualVerbatim || e.isProviderOutage) {
-                                FallbackCheck(initialTarget, cloud, bilingualVerbatim, e.isProviderOutage)
-                            } else null
-                            if (check != null) {
-                                val sensitive = isSensitiveDictationField(appContext, unknownSensitive = true)
-                                if (!fallbackStillAllowed(check, sensitive)) throw e
-                            }
+                            val check = FallbackCheck(initialTarget, cloud, bilingualVerbatim, e.isProviderOutage)
+                            val sensitive = check.guarded && isSensitiveDictationField(appContext, unknownSensitive = true)
+                            if (!fallbackStillAllowed(check, sensitive)) throw e
                             ensureActive()
                             fallbackCopyOf(appContext, audioFile)?.let { copy ->
-                                throw FallbackHandOver(cloud, copy, e, check)
+                                throw FallbackHandOver(copy, e, check, sensitiveField)
                             }
                         }
                         // Offline fallback (#104): the cloud call failed because we're offline (after its
@@ -2499,7 +2502,7 @@ object DictateController {
                 if (BuildConfig.FLAVOR != "custom") {
                     Log.i(
                         LATENCY_LOG_TAG,
-                        "phase=fallback to=${presetFor(h.account).id} kind=${h.error.kind} " +
+                        "phase=fallback to=${presetFor(h.check.account).id} kind=${h.error.kind} " +
                             "cause=${h.error.cause?.javaClass?.simpleName}",
                     )
                 }
@@ -2509,8 +2512,7 @@ object DictateController {
                     appContext, h.audio, recordedSeconds, gate = false,
                     isReplay = isReplay, source = source, replayHistoryId = replayHistoryId,
                     adoptHistoryId = pendingHistoryId, latencyTrace = latencyTrace, handedOver = handedOver,
-                    fallbackAccount = h.account, sensitiveBeforeHandover = sensitiveField,
-                    fallbackCheck = h.check, fallbackError = h.error,
+                    handover = h,
                 )
             } catch (e: DictateApiException) {
                 outcome = "apiError"
@@ -5722,14 +5724,14 @@ object DictateController {
 
     /**
      * A dictation on its way to the fallback provider (#455): thrown out of the provider call once the active
-     * provider proved unreachable, so the request's own `finally` still cleans up, and caught where the
-     * request ends to hand [audio] — a copy, since that cleanup deletes the recording — to [account].
+     * provider failed, so the request's own `finally` still cleans up, and caught where the
+     * request ends to hand [audio] — a copy, since that cleanup deletes the recording — to the selected account.
      */
     private class FallbackHandOver(
-        val account: ProviderAccount,
         val audio: File,
         val error: DictateApiException,
-        val check: FallbackCheck?,
+        val check: FallbackCheck,
+        val sensitive: Boolean,
     ) : Exception(error.message, error)
 
     private fun fallbackStillAllowed(check: FallbackCheck, sensitive: Boolean): Boolean {

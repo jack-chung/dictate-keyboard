@@ -12,21 +12,22 @@ import kotlin.test.assertTrue
 
 class FallbackCaptureTest {
     private val overlay = OutputTarget.OVERLAY
+    private val groq = ProviderAccount(providerId = "groq", apiKey = "test")
 
     @Test
     fun permissionBelongsToOneFreshRecordingAndDestination() {
-        val capture = FallbackCapture(overlay, "groq", "groq")
-        assertFalse(capture.allows(overlay, false, "groq"))
+        val capture = FallbackCapture(overlay, groq, "groq")
+        assertFalse(capture.allows(overlay, false, groq))
         capture.startAllowed = true
-        assertTrue(capture.allows(overlay, false, "groq"))
-        assertFalse(capture.allows(overlay, true, "groq"))
-        assertFalse(capture.allows(OutputTarget.IME, false, "groq"))
-        assertFalse(capture.allows(overlay, false, "openai"))
+        assertTrue(capture.allows(overlay, false, groq))
+        assertFalse(capture.allows(overlay, true, groq))
+        assertFalse(capture.allows(OutputTarget.IME, false, groq))
+        assertFalse(capture.allows(overlay, false, groq.copy(apiKey = "changed")))
         assertTrue(capture.allowsOutage("groq"))
         assertFalse(capture.allowsOutage(""))
-        assertFalse(FallbackCapture(overlay, "groq", "").allowsOutage("groq"))
+        assertFalse(FallbackCapture(overlay, groq, "").allowsOutage("groq"))
         val service = OutputTarget.RECOGNITION_SERVICE
-        assertFalse(FallbackCapture(service, "groq", "groq").apply { startAllowed = true }.allows(service, false, "groq"))
+        assertFalse(FallbackCapture(service, groq, "groq").apply { startAllowed = true }.allows(service, false, groq))
     }
 
     @Test
@@ -48,7 +49,7 @@ class FallbackCaptureTest {
 
     @Test
     fun recheckSelectionAccountConsentAndFieldBeforeUpload() {
-        val account = ProviderAccount(providerId = "groq", apiKey = "test")
+        val account = groq
         val check = FallbackCheck(overlay, account, verbatim = true, outage = true)
         assertTrue(check.permits(overlay, false, "groq", account, "groq", true))
         assertFalse(check.permits(overlay, false, "groq", account, "", true))
@@ -58,6 +59,9 @@ class FallbackCaptureTest {
         assertFalse(check.permits(overlay, false, "openai", account, "openai", true))
         val unreachable = FallbackCheck(overlay, account, verbatim = true, outage = false)
         assertTrue(unreachable.permits(overlay, false, "groq", account, "", true))
+        val legacy = FallbackCheck(overlay, account, verbatim = false, outage = false)
+        assertFalse(legacy.permits(overlay, false, "groq", null, "", false))
+        assertFalse(legacy.permits(overlay, false, "groq", account.copy(apiKey = "changed"), "", false))
         val ordinary = FallbackCheck(overlay, account, verbatim = false, outage = true)
         assertTrue(ordinary.permits(overlay, false, "groq", account, "groq", false))
     }

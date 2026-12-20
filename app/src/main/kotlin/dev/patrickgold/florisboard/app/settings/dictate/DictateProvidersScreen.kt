@@ -116,6 +116,7 @@ import dev.patrickgold.florisboard.dictate.provider.ModelCatalog
 import dev.patrickgold.florisboard.dictate.provider.LocalModelManager
 import dev.patrickgold.florisboard.dictate.provider.OpenAiCompatibleClient
 import dev.patrickgold.florisboard.dictate.provider.ProviderAccount
+import dev.patrickgold.florisboard.app.FlorisPreferenceModel
 import dev.patrickgold.florisboard.dictate.provider.ProviderAccounts
 import dev.patrickgold.florisboard.dictate.provider.ProviderListing
 import dev.patrickgold.florisboard.dictate.provider.ProviderPreset
@@ -207,7 +208,7 @@ fun DictateProvidersScreen() = FlorisScreen {
         var localFromSetup by remember { mutableStateOf(false) }
 
         fun writeKeyring(updated: ProviderAccounts) {
-            scope.launch { prefs.dictate.providerAccounts.set(updated) }
+            scope.launch { prefs.saveProviderAccounts(updated) }
         }
 
         // Arriving from the setup wizard: open the requested editor straight away, and consume the
@@ -1939,4 +1940,21 @@ private tailrec fun android.content.Context.findActivity(): android.app.Activity
     is android.app.Activity -> this
     is android.content.ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+/** An endpoint edit can change who receives the audio without changing the provider ID. */
+internal suspend fun FlorisPreferenceModel.saveProviderAccounts(updated: ProviderAccounts) {
+    if (BuildConfig.FLAVOR == "custom") {
+        val id = dictate.outageFallbackId.get()
+        if (id.isNotEmpty()) {
+            val previous = dictate.providerAccounts.get()[id]
+            val next = updated[id]
+            if (next == null || previous == null || previous.customBaseUrl != next.customBaseUrl ||
+                (previous.hasKey && !next.hasKey)
+            ) {
+                dictate.outageFallbackId.set(TranscriptionFallback.OFF)
+            }
+        }
+    }
+    dictate.providerAccounts.set(updated)
 }

@@ -163,7 +163,7 @@ fun DictateAddProviderScreen() = FlorisScreen {
                 onDismiss = { editingId = null },
                 onSave = { updated, _ ->
                     val next = accounts.put(updated)
-                    scope.launch { prefs.dictate.providerAccounts.set(next) }
+                    scope.launch { prefs.saveProviderAccounts(next) }
                     editingId = null
                     // A server of one's own is listed as soon as it exists; a preset once it can be used.
                     if (preset == null || ProviderListing.isSetUp(preset, next, isInstalled)) {
