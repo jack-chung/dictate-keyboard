@@ -272,7 +272,7 @@ class OpenAiCompatibleClient(
     ): TranscriptionResult = try {
         transcribeByApi(request, onRetry)
     } catch (e: DictateApiException) {
-        if (request.retry == TranscriptionRetry.SINGLE_ATTEMPT || e.transcriptionJobAccepted) throw e
+        if (request.blocksResubmission(e)) throw e
         if (request.vocabulary.isEmpty() || (e.httpStatus != 400 && e.httpStatus != 422)) throw e
         DictateHttpLog.warn(
             "STT model=${sanitizeForLog(request.model)} refused status=${e.httpStatus} with " +
@@ -280,6 +280,12 @@ class OpenAiCompatibleClient(
         )
         afterUpload { transcribeByApi(request.copy(vocabulary = emptyList()), onRetry) }
     }
+
+    private fun TranscriptionRequest.blocksResubmission(error: DictateApiException): Boolean =
+        retry == TranscriptionRetry.SINGLE_ATTEMPT || error.transcriptionJobAccepted ||
+            (retry == TranscriptionRetry.HAND_OVER_OUTAGE &&
+                (error.httpStatus == 429 || error.kind == DictateApiException.Kind.QUOTA_EXCEEDED ||
+                    error.kind == DictateApiException.Kind.INVALID_API_KEY))
 
     /** Only the first connection can establish that this provider never received the recording. */
     private inline fun <T> afterUpload(send: () -> T): T = try {
@@ -438,7 +444,7 @@ class OpenAiCompatibleClient(
                 diagnosticLabel = label,
             )
         } catch (e: DictateApiException) {
-            if (request.retry == TranscriptionRetry.SINGLE_ATTEMPT) throw e
+            if (request.blocksResubmission(e)) throw e
             if (!shouldFallbackFromOpenRouterMultipart(e)) throw e
             DictateHttpLog.warn("$label rejected status=${e.httpStatus}; fallingBack=json")
             afterUpload {
@@ -922,7 +928,7 @@ class OpenAiCompatibleClient(
         val body = try {
             executeForBody(httpRequest, onRetry = onRetry, retry = request.retry)
         } catch (e: DictateApiException) {
-            if (request.retry == TranscriptionRetry.SINGLE_ATTEMPT) throw e
+            if (request.blocksResubmission(e)) throw e
             if (e.httpStatus != 413 && e.httpStatus != 415) throw e
             return afterUpload { transcribeAssemblyAiAsJob(request, onRetry, "status=${e.httpStatus}") }
         }
@@ -1117,11 +1123,7 @@ class OpenAiCompatibleClient(
             return try {
                 transcribeGeminiInteractions(request, onRetry)
             } catch (e: DictateApiException) {
-                if (request.retry == TranscriptionRetry.SINGLE_ATTEMPT) throw e
-                // Quota exhaustion must not become an outage via a second model's response.
-                if (request.retry == TranscriptionRetry.HAND_OVER_OUTAGE &&
-                    (e.httpStatus == 429 || e.kind == DictateApiException.Kind.QUOTA_EXCEEDED)
-                ) throw e
+                if (request.blocksResubmission(e)) throw e
                 if (!isGeminiTranscribeRefusal(e) || standIn.isEmpty()) throw e
                 DictateHttpLog.warn(
                     "Gemini STT model=${sanitizeForLog(request.model)} refused status=${e.httpStatus}; " +
@@ -1201,7 +1203,7 @@ class OpenAiCompatibleClient(
         return try {
             send(request.copy(reasoningEffort = effort))
         } catch (e: DictateApiException) {
-            if (request.retry == TranscriptionRetry.SINGLE_ATTEMPT) throw e
+            if (request.blocksResubmission(e)) throw e
             val aboutTheField = (e.httpStatus == 400 || e.httpStatus == 422) &&
                 e.kind in setOf(DictateApiException.Kind.UNKNOWN, DictateApiException.Kind.MODEL_UNAVAILABLE)
             if (!aboutTheField) throw e
@@ -1599,7 +1601,7 @@ class OpenAiCompatibleClient(
                 DictateHttpLog.info("$it applicationAttempt=${attempt + 1} started")
             }
             try {
-                return executeOnce(outgoing).also {
+                return executeOnce(outgoing, controlUploads).also {
                     diagnosticLabel?.let { label ->
                         DictateHttpLog.info(
                             "$label applicationAttempt=${attempt + 1} completedMs=${elapsedMillis(startedNanos)}",
@@ -1658,8 +1660,10 @@ class OpenAiCompatibleClient(
      * still be billed even though the UI already returned to idle (issue #192). Throws
      * [DictateApiException] on non-2xx and [IOException] on transport errors.
      */
-    private suspend fun executeOnce(request: Request): String = suspendCancellableCoroutine { cont ->
-        val call = client.newCall(request)
+    private suspend fun executeOnce(request: Request, controlled: Boolean): String = suspendCancellableCoroutine { cont ->
+        // A redirect to an unreachable address must not look like an unreachable primary.
+        val transport = if (controlled) client.newBuilder().followRedirects(false).build() else client
+        val call = transport.newCall(request)
         cont.invokeOnCancellation { runCatching { call.cancel() } }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {

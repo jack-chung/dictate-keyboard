@@ -1522,6 +1522,26 @@ class OpenAiCompatibleClientNetworkTest : FunSpec({
         DictateApiException(DictateApiException.Kind.SERVER_ERROR).isProviderOutage shouldBe false
     }
 
+    test("controlled uploads stop at redirects and classified refusals with custom vocabulary") {
+        val audio = createTempFile(suffix = ".wav").toFile()
+        try {
+            for ((status, message) in listOf(400 to "quota exhausted", 422 to "invalid api key", 302 to "")) {
+                MockWebServer().use { server ->
+                    server.enqueue(MockResponse().setResponseCode(status).setBody(message)
+                        .setHeader("Location", server.url("/other")))
+                    server.enqueue(MockResponse().setResponseCode(401))
+                    val client = OpenAiCompatibleClient(ProviderConfig(server.url("/").toString(), "test"))
+                    val request = TranscriptionRequest(audio, "whisper-1", vocabulary = listOf("sample"),
+                        retry = TranscriptionRetry.HAND_OVER_OUTAGE)
+                    shouldThrow<DictateApiException> { client.transcribe(request) }.httpStatus shouldBe status
+                    server.requestCount shouldBe 1
+                }
+            }
+        } finally {
+            audio.delete()
+        }
+    }
+
     test("Gemini quota refusal cannot turn into a stand-in model outage") {
         val audio = createTempFile(suffix = ".wav").toFile()
         try {
