@@ -1633,6 +1633,7 @@ class OpenAiCompatibleClient(
                 val withinBudget = elapsedMillis(firstStartedNanos) < attemptBudgetMillis
                 // A server nobody could connect to is handed on at once when another provider is waiting for
                 // it (#455): the next attempt would find it just as unreachable, three seconds later.
+                if (controlUploads && mapped.httpStatus in 300..399) throw mapped
                 if (retry == TranscriptionRetry.SINGLE_ATTEMPT ||
                     (retry == TranscriptionRetry.HAND_OVER_OUTAGE && mapped.isProviderOutage)
                 ) throw mapped
