@@ -104,6 +104,9 @@ import dev.patrickgold.florisboard.dictate.provider.singleCallApplies
 import dev.patrickgold.florisboard.dictate.recognition.RecognitionSink
 import dev.patrickgold.florisboard.dictate.snippet.SnippetTriggers
 import dev.patrickgold.florisboard.ime.text.key.KeyVariation
+import dev.patrickgold.florisboard.FlorisImeService
+import dev.patrickgold.florisboard.editorInstance
+import dev.patrickgold.florisboard.ime.editor.FlorisEditorInfo
 import dev.patrickgold.florisboard.keyboardManager
 import dev.patrickgold.florisboard.lib.util.AppVersionUtils
 import org.florisboard.lib.kotlin.curlyFormat
@@ -446,6 +449,7 @@ object DictateController {
     val segmentsInFlight: StateFlow<Int> = _segmentsInFlight.asStateFlow()
 
     private var recorder: RecordingController? = null
+    private var groqCapture: GroqCapture? = null
     private var startJob: Job? = null
 
     // --- Push-to-talk (issue #235) ---------------------------------------------------------------
@@ -1649,6 +1653,17 @@ object DictateController {
         // Measured from here to the recorder running and to its first frame (#447): whatever is said
         // before that frame is not in the recording at all.
         val startRequestedAt = SystemClock.elapsedRealtime()
+        // Do not block microphone startup on accessibility. A late or missing check denies fallback.
+        groqCapture = if (BuildConfig.FLAVOR == "custom" && prefs.dictate.geminiGroqFallback.get() &&
+            prefs.dictate.geminiBilingualVerbatim.get() && !livePromptArmed &&
+            seedAccumulatedMs == 0L && carryOverAudio == null && outputTarget != OutputTarget.RECOGNITION_SERVICE
+        ) {
+            GroqCapture(outputTarget).also { capture ->
+                scope.launch {
+                    capture.startAllowed = !isSensitiveDictationField(appContext, unknownSensitive = true)
+                }
+            }
+        } else null
         // Starting a fresh recording supersedes any kept audio (a failed retry or an interrupted
         // recording the user chose not to send), so drop it instead of leaving a stale offer behind.
         // A continuation keeps its carry-over (seeded above), so only drop it for a normal start.
@@ -1884,6 +1899,8 @@ object DictateController {
         cleanupAudioRouting()
         logLatency(latencyTrace, "audioRoutingCleaned", routingCleanupStartedNanos)
         val carry = carryOverAudio
+        val freshForGroq = groqCapture?.allows(outputTarget, continued = carry != null) == true
+        groqCapture = null
         carryOverAudio = null
         if (audioFile == null || !audioFile.exists() || audioFile.length() == 0L) {
             // The new segment is unusable. If we were continuing an interrupted recording, fall back to
@@ -1899,7 +1916,10 @@ object DictateController {
             return
         }
         if (carry == null) {
-            transcribe(context, audioFile, recordedSeconds, forceLocal = forceLocal, latencyTrace = latencyTrace)
+            transcribe(
+                context, audioFile, recordedSeconds, forceLocal = forceLocal, latencyTrace = latencyTrace,
+                freshForGroq = freshForGroq,
+            )
             return
         }
         // Continuation: stitch the carried-over segment and the new one into a single audio so the whole
@@ -2002,6 +2022,7 @@ object DictateController {
         // and is never handed on again.
         fallbackAccount: ProviderAccount? = null,
         sensitiveBeforeHandover: Boolean = false,
+        freshForGroq: Boolean = false,
     ) {
         logLatency(latencyTrace, "transcribeEntered")
         val account = fallbackAccount ?: if (forceLocal) localTranscriptionAccount() else transcriptionAccount()
@@ -2084,7 +2105,7 @@ object DictateController {
         // Live prompt is consumed by this transcription only (the next recording is normal again).
         val live = livePromptArmed
         val groqTarget = outputTarget
-        val allowGroq = bilingualVerbatim && gate && !live && groqTarget != OutputTarget.RECOGNITION_SERVICE &&
+        val allowGroq = freshForGroq && bilingualVerbatim && gate && !live && groqTarget != OutputTarget.RECOGNITION_SERVICE &&
             prefs.dictate.geminiGroqFallback.get()
         livePromptArmed = false
         val unwinding = unwindingTranscribeJob
@@ -4529,7 +4550,9 @@ object DictateController {
     private suspend fun isSensitiveDictationField(context: Context, unknownSensitive: Boolean = false): Boolean = when (outputTarget) {
         OutputTarget.IME -> runCatching {
             val state = context.keyboardManager().value.activeState
-            state.isIncognitoMode || state.keyVariation == KeyVariation.PASSWORD
+            state.isIncognitoMode || state.keyVariation == KeyVariation.PASSWORD ||
+                (unknownSensitive && (context.editorInstance().value.activeInfo === FlorisEditorInfo.Unspecified ||
+                    FlorisImeService.currentInputConnection() == null))
         }.getOrDefault(unknownSensitive)
         // Off the main thread like every other accessibility round trip (see [writeToSink]).
         OutputTarget.OVERLAY -> withContext(Dispatchers.IO) {

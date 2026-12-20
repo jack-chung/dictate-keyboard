@@ -5,12 +5,28 @@ import dev.patrickgold.florisboard.dictate.provider.TranscriptionRetry
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class GroqOutageFallbackTest {
     private val groq = ProviderAccount(providerId = "groq", apiKey = "test")
+
+    @Test
+    fun requiresConfirmedFreshCaptureFromSameSurface() {
+        val overlay = DictateController.OutputTarget.OVERLAY
+        val input = DictateController.OutputTarget.IME
+        val capture = GroqCapture(overlay)
+        assertFalse(capture.allows(overlay, false))
+        capture.startAllowed = true
+        assertTrue(capture.allows(overlay, false))
+        assertFalse(capture.allows(overlay, true))
+        assertFalse(capture.allows(input, false))
+        assertFalse(GroqCapture(overlay).allows(overlay, false))
+        val service = DictateController.OutputTarget.RECOGNITION_SERVICE
+        assertFalse(GroqCapture(service).apply { startAllowed = true }.allows(service, false))
+    }
 
     private fun resolve(
         enabled: Boolean = true,

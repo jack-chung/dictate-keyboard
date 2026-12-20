@@ -41,3 +41,11 @@ internal class GroqOutageFallback private constructor(val account: ProviderAccou
         }
     }
 }
+
+/** One instance per recording, so a delayed field check cannot authorize the next one. */
+internal class GroqCapture(private val target: DictateController.OutputTarget) {
+    var startAllowed = false
+
+    fun allows(current: DictateController.OutputTarget, continued: Boolean) =
+        startAllowed && !continued && current == target && target != DictateController.OutputTarget.RECOGNITION_SERVICE
+}
