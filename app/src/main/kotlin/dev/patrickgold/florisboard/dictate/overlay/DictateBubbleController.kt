@@ -779,6 +779,8 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
 
     // --- Undo button (shown beside the bubble right after a dictation, issue #133) ----------------
 
+    internal fun onInputTargetChanged() = undoOffer.dismiss()
+
     private fun showUndo() {
         if (undoAdded) return
         val v = undoView ?: createUndoView().also { undoView = it }
@@ -806,6 +808,7 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
         val icon = sideButtonIcon(R.drawable.ic_dictate_overlay_undo, pad)
         return sideButtonHost(icon, size).apply {
             setOnClickListener {
+                if (!undoAdded) return@setOnClickListener
                 if (floatingButtonTapBuzzes(context, prefs)) vibrateTap()
                 undoOffer.dismiss()
                 val ok = DictateController.undoLastDictation(context)

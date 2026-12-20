@@ -182,7 +182,11 @@ class DictateAccessibilityService : AccessibilityService() {
             // A focus/click or window transition is exactly when the bubble should appear or disappear.
             // Do not route these through the typing-oriented debounce: it used to add 150 ms to every
             // transition on top of the accessibility framework's notification timeout (#222).
-            AccessibilityEvent.TYPE_VIEW_FOCUSED,
+            AccessibilityEvent.TYPE_VIEW_FOCUSED -> {
+                // Gboard can remain visible throughout a direct switch between two fields.
+                bubble?.onInputTargetChanged()
+                updateEditableFocusImmediately()
+            }
             AccessibilityEvent.TYPE_VIEW_CLICKED,
             -> updateEditableFocusImmediately()
             // Only when the change could have moved the focus — see [windowsChangedMayMoveFocus] for the
@@ -352,6 +356,7 @@ class DictateAccessibilityService : AccessibilityService() {
         // lookup, a focused-node fetch is IPC.
         val pkg = currentAppPackage()
         if (!pkg.isNullOrEmpty() && pkg != packageName && _foregroundPackage.value != pkg) {
+            bubble?.onInputTargetChanged()
             _foregroundPackage.value = pkg
             flogDebug { "foreground app = $pkg" }
         }
