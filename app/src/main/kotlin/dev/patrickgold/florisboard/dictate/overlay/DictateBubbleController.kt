@@ -157,8 +157,7 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
      * the button inside that halo exactly when it was on screen.
      */
     private val sideButtonGap get() = sdp(14)
-    /** True from when a dictation just finished until the next recording starts or undo is tapped. */
-    private var justDictated = false
+    private val undoOffer = BubbleUndoOffer(scope, DictateController.undoInsertionId, ::showUndo, ::hideUndo)
 
     /** Long-press rewording menu window. */
     private var menuView: View? = null
@@ -282,6 +281,9 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
             DictateAccessibilityService.foregroundPackage.collect { pkg -> onForegroundPackageChanged(pkg) }
         }
         scope.launch {
+            prefs.dictate.floatingButtonUndoEnabled.asFlow().collect { if (!it) undoOffer.dismiss() }
+        }
+        scope.launch {
             val base = combine(
                 prefs.dictate.floatingButtonEnabled.asFlow(),
                 prefs.dictate.floatingButtonShowWhen.asFlow(),
@@ -371,16 +373,15 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
                 manageKeepScreenOn(state)
                 manageCancel(state, show)
                 managePause(state, show)
-                // Track when a dictation just finished so the undo button is offered only in that
-                // window (until the next recording), not perpetually from a stale cached result.
-                if (state is DictateController.UiState.Recording) {
-                    justDictated = false
-                } else if (state is DictateController.UiState.Idle &&
-                    (prevState is DictateController.UiState.Transcribing || prevState is DictateController.UiState.Rewording)
-                ) {
-                    justDictated = true
+                // A queued busy emission must not consume an insertion that has already finished.
+                if (state == DictateController.state.value) {
+                    undoOffer.update(
+                        insertion = DictateController.undoInsertionId,
+                        eligible = added && focused && !dimmed && state is DictateController.UiState.Idle &&
+                            prefs.dictate.floatingButtonUndoEnabled.get() && DictateController.hasLastDictation(),
+                        keyboardShown = imeVisible,
+                    )
                 }
-                manageUndo(state, show)
                 reportTerminalState(state, wasShown, dictateKeyboardShown)
                 idleFade.update(shown = added, enabled = autoDim)
                 prevState = state
@@ -440,7 +441,7 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
         hideCancel()
         pauseShowJob?.cancel()
         hidePause()
-        hideUndo()
+        undoOffer.dismiss()
         hidePreview()
     }
 
@@ -778,14 +779,6 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
 
     // --- Undo button (shown beside the bubble right after a dictation, issue #133) ----------------
 
-    private fun manageUndo(state: DictateController.UiState, shown: Boolean) {
-        // Not while the bubble has auto-dimmed to a dot — the undo button would otherwise be left
-        // standing at full size next to a shrunken bubble (issue #133 follow-up).
-        val canUndo = shown && !dimmed && state is DictateController.UiState.Idle && justDictated &&
-            prefs.dictate.floatingButtonUndoEnabled.get() && DictateController.hasLastDictation()
-        if (canUndo) showUndo() else hideUndo()
-    }
-
     private fun showUndo() {
         if (undoAdded) return
         val v = undoView ?: createUndoView().also { undoView = it }
@@ -814,9 +807,8 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
         return sideButtonHost(icon, size).apply {
             setOnClickListener {
                 if (floatingButtonTapBuzzes(context, prefs)) vibrateTap()
+                undoOffer.dismiss()
                 val ok = DictateController.undoLastDictation(context)
-                justDictated = false
-                hideUndo()
                 if (!ok) {
                     Toast.makeText(
                         context,
@@ -1773,6 +1765,7 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
     private fun applyDim(dim: Boolean) {
         if (dimmed == dim) return
         dimmed = dim
+        if (dim) undoOffer.dismiss()
         val view = skin?.root ?: return
         // Shrink toward the wall the bubble is on, so the dimmed dot stays put instead of appearing to
         // drift toward the middle. [sideIsRight] is read off the live position while dragging, so it is
@@ -1787,8 +1780,6 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
             .scaleY(if (dim) 0.5f else 1f)
             .setDuration(200)
             .start()
-        // Keep the undo button in step with the bubble: hide it while dimmed, restore it on wake.
-        if (dim) hideUndo() else manageUndo(DictateController.state.value, added)
     }
 
     private fun vibrateTap() {

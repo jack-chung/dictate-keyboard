@@ -373,6 +373,10 @@ object DictateController {
      */
     private var dictationSeam = Seam.NONE
 
+    /** Distinguish fresh insertions from cancels and empty results that leave an old undo cache intact. */
+    internal var undoInsertionId = 0L
+        private set
+
     /** The separator in front of the last committed dictation, so the bubble's undo takes it back too. */
     private var lastDictationLead = ""
 
@@ -2730,7 +2734,7 @@ object DictateController {
             TranscriptJoin.join(rawText.dropLast(text.length).trimEnd(), outputText, appContext.transcriptTighteningSymbols())
         }
         // Re-insert safety net (issue #111) + lifetime stats (issue #142) + history log (issue #140).
-        rememberLastDictation(appContext, dictated)
+        val remembered = rememberLastDictation(appContext, dictated)
         lastDictationLead = lead
         lastDictationTrail = trail
         // For the next dictation to put the stop back (#468), and only where it can: the field ends in this
@@ -2750,6 +2754,7 @@ object DictateController {
         recordHistory(appContext, dictated, originalForHistory, recordedSeconds, capture, reworded = isLive)
         discardRetainedAudio()
         if (reportSwallowedRewording(appContext)) return
+        if (remembered && inField.isNotBlank()) undoInsertionId++
         _state.value = UiState.Idle
         // Both nudges are Smartbar chips: they can only be seen, tapped and dismissed on the keyboard.
         // Arming one after a dictation that did not come from the keyboard parked the state machine in a
@@ -4248,10 +4253,11 @@ object DictateController {
      * Not for a password or incognito field, for the history's reason (#383): the pref is a file on disk,
      * and it goes into the platform backup with the rest of the settings.
      */
-    private suspend fun rememberLastDictation(appContext: Context, text: String) {
-        if (!prefs.dictate.rememberLastDictation.get() || text.isBlank()) return
-        if (isSensitiveDictationField(appContext)) return
+    private suspend fun rememberLastDictation(appContext: Context, text: String): Boolean {
+        if (!prefs.dictate.rememberLastDictation.get() || text.isBlank()) return false
+        if (isSensitiveDictationField(appContext)) return false
         prefs.dictate.lastDictation.set(text)
+        return true
     }
 
     /**
