@@ -90,7 +90,7 @@ internal fun TranscriptionDiagnosticsPreference() {
 }
 
 private fun TranscriptionEvent.advice() = when (error) {
-    null -> R.string.diagnostics_answered
+    null -> if (noSpeech) R.string.dictate__no_speech_detected else R.string.diagnostics_answered
     Kind.NETWORK -> R.string.diagnostics_network
     Kind.TIMEOUT -> R.string.diagnostics_timeout
     Kind.SERVER_ERROR -> R.string.diagnostics_server
