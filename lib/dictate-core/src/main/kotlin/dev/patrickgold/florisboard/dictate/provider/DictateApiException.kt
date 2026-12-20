@@ -90,6 +90,9 @@ class DictateApiException(
     var transcriptionJobAccepted: Boolean = false
         internal set
 
+    /** A later connection refusal says nothing about whether an earlier upload reached the provider. */
+    internal var previousUploadPossible: Boolean = false
+
     /** Explicit provider outages only. A refusal, malformed answer or transport timeout is insufficient. */
     val isProviderOutage: Boolean
         get() = !transcriptionJobAccepted && kind == Kind.SERVER_ERROR && when (httpStatus) {
@@ -112,7 +115,7 @@ class DictateApiException(
      * out", while a read timeout says "timeout" or "Read timed out".
      */
     val isConnectFailure: Boolean
-        get() = !transcriptionJobAccepted && httpStatus == null &&
+        get() = !transcriptionJobAccepted && !previousUploadPossible && httpStatus == null &&
             generateSequence(cause) { it.cause }.take(MAX_CAUSE_DEPTH).any(::isUnreachable)
 
     /**

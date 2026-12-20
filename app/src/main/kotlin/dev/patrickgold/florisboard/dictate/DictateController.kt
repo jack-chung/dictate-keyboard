@@ -3695,7 +3695,7 @@ object DictateController {
                 } catch (e: DictateApiException) {
                     // A provider that will not take the m4a gets the WAV instead (#281); everything else
                     // falls through to the fallback as before.
-                    if (packed != null && e.kind == DictateApiException.Kind.FORMAT_NOT_SUPPORTED) {
+                    if (packed != null && !e.transcriptionJobAccepted && e.kind == DictateApiException.Kind.FORMAT_NOT_SUPPORTED) {
                         OpenAiCompatibleClient.from(
                             preset, apiKey,
                             baseUrlOverride = baseUrlOverrideFor(account),

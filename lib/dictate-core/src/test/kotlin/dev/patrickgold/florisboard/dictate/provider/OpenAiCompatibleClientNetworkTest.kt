@@ -1465,6 +1465,32 @@ class OpenAiCompatibleClientNetworkTest : FunSpec({
         }
     }
 
+    test("a connection refusal after a 503 cannot hand over an earlier upload") {
+        val audio = createTempFile(suffix = ".wav").toFile()
+        try {
+            MockWebServer().use { server ->
+                server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+                server.enqueue(MockResponse().setResponseCode(401))
+                val client = OpenAiCompatibleClient(
+                    ProviderConfig(server.url("/").toString(), "test", handOverUnreachable = true),
+                )
+                val retries = mutableListOf<Int>()
+                val failure = shouldThrow<DictateApiException> {
+                    client.transcribe(TranscriptionRequest(audio, "whisper-1")) {
+                        retries += it
+                        server.shutdown()
+                    }
+                }
+                retries shouldBe listOf(2)
+                failure.kind shouldBe DictateApiException.Kind.NETWORK
+                failure.isConnectFailure shouldBe false
+                server.requestCount shouldBe 1
+            }
+        } finally {
+            audio.delete()
+        }
+    }
+
     test("a client with another provider waiting connects with the short timeout") {
         fun connectMillis(handOver: Boolean) = OpenAiCompatibleClient(
             ProviderConfig(baseUrl = "https://example.test/v1/", apiKey = "test", handOverUnreachable = handOver),
@@ -1494,6 +1520,21 @@ class OpenAiCompatibleClientNetworkTest : FunSpec({
         }
         DictateApiException.fromIo(java.net.SocketTimeoutException()).isProviderOutage shouldBe false
         DictateApiException(DictateApiException.Kind.SERVER_ERROR).isProviderOutage shouldBe false
+    }
+
+    test("Gemini quota refusal cannot turn into a stand-in model outage") {
+        val audio = createTempFile(suffix = ".wav").toFile()
+        try {
+            MockWebServer().use { server ->
+                server.enqueue(MockResponse().setResponseCode(429))
+                server.enqueue(MockResponse().setResponseCode(503))
+                val request = TranscriptionRequest(audio, "gemini-transcribe-1", retry = TranscriptionRetry.HAND_OVER_OUTAGE)
+                shouldThrow<DictateApiException> { geminiClient(server).transcribe(request) }.httpStatus shouldBe 429
+                server.requestCount shouldBe 1
+            }
+        } finally {
+            audio.delete()
+        }
     }
 
     test("every cloud transcription wire format hands over a 503 without resending the recording") {
@@ -1567,6 +1608,66 @@ class OpenAiCompatibleClientNetworkTest : FunSpec({
                 failure.transcriptionJobAccepted shouldBe true
                 failure.isProviderOutage shouldBe false
                 server.requestCount shouldBe 5
+            }
+        } finally {
+            audio.delete()
+        }
+    }
+
+    test("an accepted job keeps its GET retries without sending the recording again") {
+        val audio = createTempFile(suffix = ".wav").toFile()
+        try {
+            MockWebServer().use { server ->
+                val client = OpenAiCompatibleClient(
+                    ProviderConfig(
+                        server.url("/").toString(), "test",
+                        transcriptionApi = TranscriptionApi.ASSEMBLYAI_ASYNC, handOverUnreachable = true,
+                    ),
+                )
+                for (retry in listOf(TranscriptionRetry.HAND_OVER_OUTAGE, TranscriptionRetry.SINGLE_ATTEMPT)) {
+                    server.enqueue(MockResponse().setBody("""{"upload_url":"https://example.test/audio"}"""))
+                    server.enqueue(MockResponse().setBody("""{"id":"job"}"""))
+                    server.enqueue(MockResponse().setResponseCode(503))
+                    server.enqueue(MockResponse().setBody("""{"id":"job","status":"completed","text":"ok"}"""))
+                    val result = client.transcribe(TranscriptionRequest(audio, "model", retry = retry))
+                    result.text shouldBe "ok"
+                    server.takeRequest().method shouldBe "POST"
+                    server.takeRequest().method shouldBe "POST"
+                    server.takeRequest().method shouldBe "GET"
+                    server.takeRequest().method shouldBe "GET"
+                }
+            }
+        } finally {
+            audio.delete()
+        }
+    }
+
+    test("connection-only fallback stays blocked after an accepted job loses its server") {
+        val audio = createTempFile(suffix = ".wav").toFile()
+        try {
+            MockWebServer().use { server ->
+                val client = OpenAiCompatibleClient(
+                    ProviderConfig(
+                        server.url("/").toString(), "test",
+                        transcriptionApi = TranscriptionApi.ASSEMBLYAI_ASYNC, handOverUnreachable = true,
+                    ),
+                )
+                server.enqueue(MockResponse().setBody("""{"upload_url":"https://example.test/audio"}"""))
+                server.enqueue(MockResponse().setBody("""{"id":"job"}"""))
+                server.enqueue(MockResponse().setResponseCode(503))
+                val retries = mutableListOf<Int>()
+                val failure = shouldThrow<DictateApiException> {
+                    client.transcribe(TranscriptionRequest(audio, "model")) {
+                        retries += it
+                        if (it == 2) server.shutdown()
+                    }
+                }
+                retries shouldBe listOf(2, 3)
+                failure.kind shouldBe DictateApiException.Kind.NETWORK
+                failure.transcriptionJobAccepted shouldBe true
+                failure.isConnectFailure shouldBe false
+                failure.isProviderOutage shouldBe false
+                server.requestCount shouldBe 3
             }
         } finally {
             audio.delete()

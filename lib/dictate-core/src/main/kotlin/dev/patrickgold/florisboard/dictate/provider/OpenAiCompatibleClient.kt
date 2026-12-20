@@ -278,7 +278,15 @@ class OpenAiCompatibleClient(
             "STT model=${sanitizeForLog(request.model)} refused status=${e.httpStatus} with " +
                 "${request.vocabulary.size} custom words; fallingBack=without them",
         )
-        transcribeByApi(request.copy(vocabulary = emptyList()), onRetry)
+        afterUpload { transcribeByApi(request.copy(vocabulary = emptyList()), onRetry) }
+    }
+
+    /** Only the first connection can establish that this provider never received the recording. */
+    private inline fun <T> afterUpload(send: () -> T): T = try {
+        send()
+    } catch (e: DictateApiException) {
+        e.previousUploadPossible = true
+        throw e
     }
 
     private suspend fun transcribeByApi(
@@ -433,13 +441,15 @@ class OpenAiCompatibleClient(
             if (request.retry == TranscriptionRetry.SINGLE_ATTEMPT) throw e
             if (!shouldFallbackFromOpenRouterMultipart(e)) throw e
             DictateHttpLog.warn("$label rejected status=${e.httpStatus}; fallingBack=json")
-            executeForBody(
-                request = buildOpenRouterJsonRequest(request),
-                maxRetries = OPENROUTER_TRANSCRIPTION_MAX_RETRIES,
-                onRetry = onRetry,
-                retry = request.retry,
-                diagnosticLabel = label.replace("wire=multipart", "wire=json-fallback"),
-            )
+            afterUpload {
+                executeForBody(
+                    request = buildOpenRouterJsonRequest(request),
+                    maxRetries = OPENROUTER_TRANSCRIPTION_MAX_RETRIES,
+                    onRetry = onRetry,
+                    retry = request.retry,
+                    diagnosticLabel = label.replace("wire=multipart", "wire=json-fallback"),
+                )
+            }
         }
         val response = decode(TranscriptionResponseDto.serializer(), body)
         return TranscriptionResult(response.text.trim())
@@ -625,7 +635,7 @@ class OpenAiCompatibleClient(
                 .build()
             val id = decode(
                 SonioxTranscriptionDto.serializer(),
-                executeForBody(createRequest, onRetry = onRetry, retry = request.retry),
+                afterUpload { executeForBody(createRequest, onRetry = onRetry, retry = request.retry) },
             ).id
             transcriptionId = id
 
@@ -640,7 +650,7 @@ class OpenAiCompatibleClient(
                     .build()
                 val status = decode(
                     SonioxTranscriptionDto.serializer(),
-                    executeForBody(statusRequest, maxRetries = 2, onRetry = onRetry, retry = request.retry),
+                    executeForBody(statusRequest, maxRetries = 2, onRetry = onRetry, acceptedJob = true),
                 )
                 when (status.status) {
                     "completed" -> break
@@ -676,11 +686,13 @@ class OpenAiCompatibleClient(
                 .build()
             val transcript = decode(
                 SonioxTranscriptDto.serializer(),
-                executeForBody(transcriptRequest, onRetry = onRetry, retry = request.retry),
+                executeForBody(transcriptRequest, onRetry = onRetry, acceptedJob = true),
             )
             return TranscriptionResult(transcript.text.trim())
         } catch (e: DictateApiException) {
-            if (transcriptionId != null && request.retry != TranscriptionRetry.DEFAULT) e.transcriptionJobAccepted = true
+            if (transcriptionId != null && (config.handOverUnreachable || request.retry != TranscriptionRetry.DEFAULT)) {
+                e.transcriptionJobAccepted = true
+            }
             throw e
         } finally {
             // Best-effort cleanup so we don't pile up against Soniox's stored-object limits.
@@ -804,22 +816,21 @@ class OpenAiCompatibleClient(
             .build()
         val id = decode(
             AssemblyTranscriptDto.serializer(),
-            executeForBody(createRequest, onRetry = onRetry, retry = request.retry),
+            afterUpload { executeForBody(createRequest, onRetry = onRetry, retry = request.retry) },
         ).id
 
         // 3. Poll until completed / error, bounded by the overall budget.
         return try {
-            pollAssemblyAi(base + "v2/transcript/" + id, request.retry, onRetry)
+            pollAssemblyAi(base + "v2/transcript/" + id, onRetry)
         } catch (e: DictateApiException) {
             // This also covers synthetic 502s for job errors returned in a successful poll.
-            if (request.retry != TranscriptionRetry.DEFAULT) e.transcriptionJobAccepted = true
+            if (config.handOverUnreachable || request.retry != TranscriptionRetry.DEFAULT) e.transcriptionJobAccepted = true
             throw e
         }
     }
 
     private suspend fun pollAssemblyAi(
         statusUrl: String,
-        retry: TranscriptionRetry,
         onRetry: (attempt: Int) -> Unit,
     ): TranscriptionResult {
         val authHeader = config.apiKey
@@ -832,7 +843,7 @@ class OpenAiCompatibleClient(
                 .build()
             val dto = decode(
                 AssemblyTranscriptDto.serializer(),
-                executeForBody(pollRequest, maxRetries = 2, onRetry = onRetry, retry = retry),
+                executeForBody(pollRequest, maxRetries = 2, onRetry = onRetry, acceptedJob = true),
             )
             when (dto.status) {
                 "completed" -> return TranscriptionResult(dto.text.orEmpty().trim())
@@ -913,7 +924,7 @@ class OpenAiCompatibleClient(
         } catch (e: DictateApiException) {
             if (request.retry == TranscriptionRetry.SINGLE_ATTEMPT) throw e
             if (e.httpStatus != 413 && e.httpStatus != 415) throw e
-            return transcribeAssemblyAiAsJob(request, onRetry, "status=${e.httpStatus}")
+            return afterUpload { transcribeAssemblyAiAsJob(request, onRetry, "status=${e.httpStatus}") }
         }
         val dto = decode(AssemblyDictationDto.serializer(), body)
         val transcript = dto.text.trim()
@@ -1107,6 +1118,10 @@ class OpenAiCompatibleClient(
                 transcribeGeminiInteractions(request, onRetry)
             } catch (e: DictateApiException) {
                 if (request.retry == TranscriptionRetry.SINGLE_ATTEMPT) throw e
+                // Quota exhaustion must not become an outage via a second model's response.
+                if (request.retry == TranscriptionRetry.HAND_OVER_OUTAGE &&
+                    (e.httpStatus == 429 || e.kind == DictateApiException.Kind.QUOTA_EXCEEDED)
+                ) throw e
                 if (!isGeminiTranscribeRefusal(e) || standIn.isEmpty()) throw e
                 DictateHttpLog.warn(
                     "Gemini STT model=${sanitizeForLog(request.model)} refused status=${e.httpStatus}; " +
@@ -1114,7 +1129,9 @@ class OpenAiCompatibleClient(
                 )
                 // A speech model has no thinking setting, so the stand-in gets what the catalog sends it (#477).
                 val effort = ReasoningResolver.forTranscription(ModelCatalog.spec(ProviderRegistry.GEMINI.id, standIn), "")
-                transcribeGeminiGenerateContent(request.copy(model = standIn, reasoningEffort = effort), onRetry)
+                afterUpload {
+                    transcribeGeminiGenerateContent(request.copy(model = standIn, reasoningEffort = effort), onRetry)
+                }
             }
         }
         return transcribeKeepingEffortOptional(request) { transcribeGeminiChatModel(it, onRetry) }
@@ -1555,12 +1572,17 @@ class OpenAiCompatibleClient(
         maxRetries: Int = 3,
         onRetry: (attempt: Int) -> Unit = {},
         diagnosticLabel: String? = null,
-        retry: TranscriptionRetry = TranscriptionRetry.DEFAULT,
+        // Only transcription uploads supply a retry policy. Chat and credential checks leave it null.
+        retry: TranscriptionRetry? = null,
+        // Polling and fetching a result are safe to retry even when an upload is single-attempt.
+        acceptedJob: Boolean = false,
     ): String {
         // OkHttp can replay a POST internally (e.g. a 503 with Retry-After: 0). Keep control
         // over both uploads here, including when a redirect would replay the audio elsewhere.
         val body = request.body
-        val outgoing = if (retry == TranscriptionRetry.DEFAULT || body == null) request else {
+        // Connection-only fallback must also see every attempt, even with the default retry policy.
+        val controlUploads = retry != null && (config.handOverUnreachable || retry != TranscriptionRetry.DEFAULT)
+        val outgoing = if (!controlUploads || body == null) request else {
             request.newBuilder().method(request.method, object : RequestBody() {
                 override fun contentType() = body.contentType()
                 override fun contentLength() = body.contentLength()
@@ -1612,8 +1634,13 @@ class OpenAiCompatibleClient(
                 if (retry == TranscriptionRetry.SINGLE_ATTEMPT ||
                     (retry == TranscriptionRetry.HAND_OVER_OUTAGE && mapped.isProviderOutage)
                 ) throw mapped
-                val handedOn = config.handOverUnreachable && mapped.isConnectFailure
-                if (mapped.isRetryable && !handedOn && attempt < maxRetries && withinBudget) {
+                if (!acceptedJob && config.handOverUnreachable && mapped.isConnectFailure) {
+                    // A first connection failure always exits here. Any prior attempt therefore
+                    // either reached the provider or failed after an upload could have begun.
+                    if (attempt > 0) mapped.previousUploadPossible = true
+                    throw mapped
+                }
+                if (mapped.isRetryable && attempt < maxRetries && withinBudget) {
                     attempt++
                     onRetry(attempt + 1) // report the upcoming attempt (2nd, 3rd, …)
                     delay(RETRY_DELAY_MS)
