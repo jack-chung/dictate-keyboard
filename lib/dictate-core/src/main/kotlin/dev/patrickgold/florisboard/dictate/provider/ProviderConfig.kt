@@ -132,10 +132,9 @@ enum class TranscriptionApi {
     SONIOX_ASYNC,
 
     /**
-     * Google Gemini has no dedicated speech-to-text endpoint and its OpenAI-compatible layer (used for
-     * chat/rewording) does not accept audio. Instead the audio is base64-inlined into a single
-     * `POST {baseUrl}/../models/{model}:generateContent` call against the native Gemini API, instructing
-     * the multimodal model to emit only the verbatim transcript. See [OpenAiCompatibleClient].
+     * Native Gemini audio transcription. [OpenAiCompatibleClient] uses the Interactions API for
+     * dedicated transcription models recognized by [ProviderRegistry.isGeminiTranscribeModel].
+     * Multimodal chat models use generateContent. The enum name predates the dedicated route.
      */
     GEMINI_GENERATE_CONTENT,
 
