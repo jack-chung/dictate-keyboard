@@ -289,9 +289,9 @@ The build guides' unsigned/key-unavailable observations describe their 2026-10-1
 implementation stages; they do not disprove the owner's later signing report. Added
 scope notes point to the current roadmap without rewriting their recorded validation.
 
-`ProviderConfig.kt` still describes Gemini as having no dedicated STT endpoint; actual
-client/registry routing includes Interactions. Treat that comment as stale, not as an
-architectural restriction. Application source was left unchanged during onboarding.
+The native Gemini route uses Interactions for dedicated transcription models and
+generateContent for multimodal chat models. The historical enum name
+`GEMINI_GENERATE_CONTENT` covers both routes (see #12).
 Wear tether/standalone prompt and settings differences are existing limitations to
 consider in later scope discussions, not authorization to repair them now.
 
