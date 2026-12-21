@@ -56,6 +56,16 @@ class SelectiveCleanupTest : FunSpec({
         SelectiveCleanup.validated("我哋今日开会呀", "我哋今日開會呀。") shouldBe "我哋今日開會呀。"
     }
 
+    test("keep quantities, identifiers and Cantonese prohibitions intact") {
+        listOf(
+            "Set -5, I mean 6" to "Set -6",
+            "Use v1, I mean 2" to "Use v2",
+            "要.5升" to "要5升",
+            "你咪去呀" to "你要去呀",
+            "你莫去" to "你要去",
+        ).forEach { (raw, rewritten) -> SelectiveCleanup.validated(raw, rewritten) shouldBe raw }
+    }
+
     test("preserve digits, polarity, technical terms and questions") {
         val raw = "你唔用 v1.2 咩"
         listOf("你要用 v1.2 咩", "你唔用 v12 咩", "你唔用 V1.2 咩", "係呀", "$raw？係呀").forEach {

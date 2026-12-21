@@ -19,7 +19,7 @@ internal object SelectiveCleanup {
         "one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve",
         "red|blue|green|yellow|black|white|orange|purple|pink|brown",
     ).map { Regex("""\b($it)\b""", RegexOption.IGNORE_CASE) } +
-        listOf(Regex("(星期|禮拜|周)[一二三四五六日天]"), Regex("""(?<![.\d])\d+(?![.\d])"""))
+        listOf(Regex("(星期|禮拜|周)[一二三四五六日天]"), Regex("""(?<!\S)\d+(?![\p{L}\p{N}_.])"""))
 
     private fun hasHan(text: String) = text.codePoints().anyMatch {
         Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN
@@ -54,6 +54,8 @@ internal object SelectiveCleanup {
 
     // Permit punctuation and spacing at Han boundaries without flattening English terms or decimals.
     private fun content(text: String) = text.filterIndexed { index, char ->
+        // Whitespace near a decimal separator must not make a numeric change invisible either.
+        if (char in ".,，" && text.getOrNull(index + 1)?.isDigit() == true) return@filterIndexed true
         val atHan = text.getOrNull(index - 1)?.isHan() == true || text.getOrNull(index + 1)?.isHan() == true
         !(atHan && (char.isWhitespace() || char in "，。！？、；：,.?!") ||
             index == text.lastIndex && char in "。！？.?!")
@@ -66,7 +68,7 @@ internal object SelectiveCleanup {
         val output = content(result)
         if (source.length != output.length) return false
         val budget = ((source.count { it.isHan() } + 1) / 3).coerceAtMost(12)
-        val protectedChars = "零〇一二兩两三四五六七八九十百千萬万億亿唔冇沒没無无不未"
+        val protectedChars = "零〇一二兩两三四五六七八九十百千萬万億亿唔冇沒没無无不未咪莫勿別别非否"
         var changes = 0
         for (i in source.indices) {
             val a = source[i]
