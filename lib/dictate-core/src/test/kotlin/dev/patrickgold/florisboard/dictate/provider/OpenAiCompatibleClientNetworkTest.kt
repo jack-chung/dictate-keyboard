@@ -1465,6 +1465,32 @@ class OpenAiCompatibleClientNetworkTest : FunSpec({
         }
     }
 
+    test("a connection refusal after a 503 cannot hand over an earlier upload") {
+        val audio = createTempFile(suffix = ".wav").toFile()
+        try {
+            MockWebServer().use { server ->
+                server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0").setHeader("Connection", "close"))
+                server.enqueue(MockResponse().setResponseCode(401))
+                val client = OpenAiCompatibleClient(
+                    ProviderConfig(server.url("/").toString(), "test", handOverUnreachable = true),
+                )
+                val retries = mutableListOf<Int>()
+                val failure = shouldThrow<DictateApiException> {
+                    client.transcribe(TranscriptionRequest(audio, "whisper-1")) {
+                        retries += it
+                        server.shutdown()
+                    }
+                }
+                retries shouldBe listOf(2)
+                failure.kind shouldBe DictateApiException.Kind.NETWORK
+                failure.isConnectFailure shouldBe false
+                server.requestCount shouldBe 1
+            }
+        } finally {
+            audio.delete()
+        }
+    }
+
     test("a client with another provider waiting connects with the short timeout") {
         fun connectMillis(handOver: Boolean) = OpenAiCompatibleClient(
             ProviderConfig(baseUrl = "https://example.test/v1/", apiKey = "test", handOverUnreachable = handOver),
@@ -1484,6 +1510,235 @@ class OpenAiCompatibleClientNetworkTest : FunSpec({
         ),
     )
     val geminiText = """{"candidates":[{"content":{"parts":[{"text":"Hallo Welt"}]}}]}"""
+
+    test("only transient server errors qualify as provider outages") {
+        for (status in listOf(400, 401, 403, 404, 408, 413, 429, 501, 505)) {
+            DictateApiException.fromHttp(status, "busy").isProviderOutage shouldBe false
+        }
+        for (message in listOf("invalid api key", "quota exhausted", "unsupported format")) {
+            DictateApiException.fromHttp(503, message).isProviderOutage shouldBe false
+        }
+        DictateApiException.fromIo(java.net.SocketTimeoutException()).isProviderOutage shouldBe false
+        DictateApiException(DictateApiException.Kind.SERVER_ERROR).isProviderOutage shouldBe false
+    }
+
+    test("controlled uploads stop at redirects and classified refusals with custom vocabulary") {
+        val audio = createTempFile(suffix = ".wav").toFile()
+        try {
+            for ((status, message) in listOf(400 to "quota exhausted", 422 to "invalid api key", 302 to "")) {
+                MockWebServer().use { server ->
+                    server.enqueue(MockResponse().setResponseCode(status).setBody(message)
+                        .setHeader("Location", server.url("/other")))
+                    server.enqueue(MockResponse().setResponseCode(401))
+                    val client = OpenAiCompatibleClient(ProviderConfig(server.url("/").toString(), "test"))
+                    val request = TranscriptionRequest(audio, "whisper-1", vocabulary = listOf("sample"),
+                        retry = TranscriptionRetry.HAND_OVER_OUTAGE)
+                    shouldThrow<DictateApiException> { client.transcribe(request) }.httpStatus shouldBe status
+                    server.requestCount shouldBe 1
+                }
+            }
+        } finally {
+            audio.delete()
+        }
+    }
+
+    test("Gemini quota refusal cannot turn into a stand-in model outage") {
+        val audio = createTempFile(suffix = ".wav").toFile()
+        try {
+            MockWebServer().use { server ->
+                server.enqueue(MockResponse().setResponseCode(429))
+                server.enqueue(MockResponse().setResponseCode(503))
+                val request = TranscriptionRequest(audio, "gemini-transcribe-1", retry = TranscriptionRetry.HAND_OVER_OUTAGE)
+                shouldThrow<DictateApiException> { geminiClient(server).transcribe(request) }.httpStatus shouldBe 429
+                server.requestCount shouldBe 1
+            }
+        } finally {
+            audio.delete()
+        }
+    }
+
+    test("every cloud transcription wire format hands over a 503 without resending the recording") {
+        val audio = createTempFile(suffix = ".wav").toFile()
+        try {
+            MockWebServer().use { server ->
+                val base = ProviderConfig(baseUrl = server.url("/").toString(), apiKey = "test")
+                val configs = TranscriptionApi.entries.filter { it != TranscriptionApi.LOCAL_ONDEVICE }
+                    .map { base.copy(transcriptionApi = it) } + base.copy(useChatAudio = true)
+                repeat(configs.size) {
+                    server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+                    server.enqueue(MockResponse().setResponseCode(502))
+                }
+                server.enqueue(MockResponse().setResponseCode(401))
+                for (config in configs) {
+                    val client = OpenAiCompatibleClient(config)
+                    val request = TranscriptionRequest(audio, "model", retry = TranscriptionRetry.HAND_OVER_OUTAGE)
+                    shouldThrow<DictateApiException> { client.transcribe(request) }.isProviderOutage shouldBe true
+                    val fallback = request.copy(retry = TranscriptionRetry.SINGLE_ATTEMPT)
+                    shouldThrow<DictateApiException> { client.transcribe(fallback) }.httpStatus shouldBe 502
+                }
+                server.requestCount shouldBe configs.size * 2
+            }
+        } finally {
+            audio.delete()
+        }
+    }
+
+    test("single attempt disables alternate wire formats and model substitutions") {
+        val audio = createTempFile(suffix = ".wav").toFile()
+        try {
+            MockWebServer().use { server ->
+                val apis = listOf(TranscriptionApi.OPENROUTER_MULTIPART, TranscriptionApi.GEMINI_GENERATE_CONTENT)
+                repeat(apis.size) { server.enqueue(MockResponse().setResponseCode(400).setBody("multipart rejected")) }
+                server.enqueue(MockResponse().setResponseCode(401))
+                for (api in apis) {
+                    val client = OpenAiCompatibleClient(
+                        ProviderConfig(server.url("/").toString(), "test", transcriptionApi = api),
+                    )
+                    val request = TranscriptionRequest(
+                        audio, "gemini-transcribe-1", vocabulary = listOf("test"), retry = TranscriptionRetry.SINGLE_ATTEMPT,
+                    )
+                    shouldThrow<DictateApiException> { client.transcribe(request) }.httpStatus shouldBe 400
+                }
+                server.requestCount shouldBe 2
+            }
+        } finally {
+            audio.delete()
+        }
+    }
+
+    test("AssemblyAI cannot replay job creation or hand over a job already accepted") {
+        val audio = createTempFile(suffix = ".wav").toFile()
+        try {
+            MockWebServer().use { server ->
+                val client = OpenAiCompatibleClient(
+                    ProviderConfig(server.url("/").toString(), "test", transcriptionApi = TranscriptionApi.ASSEMBLYAI_ASYNC),
+                )
+                val request = TranscriptionRequest(audio, "model", retry = TranscriptionRetry.SINGLE_ATTEMPT)
+                fun upload() = MockResponse().setBody("""{"upload_url":"https://example.test/audio"}""")
+                server.enqueue(upload())
+                server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+                server.enqueue(upload())
+                server.enqueue(MockResponse().setBody("""{"id":"job"}"""))
+                server.enqueue(MockResponse().setBody("""{"id":"job","status":"error","error":"processing failed"}"""))
+                shouldThrow<DictateApiException> { client.transcribe(request) }.httpStatus shouldBe 503
+                val failure = shouldThrow<DictateApiException> {
+                    client.transcribe(request.copy(retry = TranscriptionRetry.HAND_OVER_OUTAGE))
+                }
+                failure.httpStatus shouldBe 502
+                failure.transcriptionJobAccepted shouldBe true
+                failure.isProviderOutage shouldBe false
+                server.requestCount shouldBe 5
+            }
+        } finally {
+            audio.delete()
+        }
+    }
+
+    test("an accepted job keeps its GET retries without sending the recording again") {
+        val audio = createTempFile(suffix = ".wav").toFile()
+        try {
+            MockWebServer().use { server ->
+                val client = OpenAiCompatibleClient(
+                    ProviderConfig(
+                        server.url("/").toString(), "test",
+                        transcriptionApi = TranscriptionApi.ASSEMBLYAI_ASYNC, handOverUnreachable = true,
+                    ),
+                )
+                for (retry in listOf(TranscriptionRetry.HAND_OVER_OUTAGE, TranscriptionRetry.SINGLE_ATTEMPT)) {
+                    server.enqueue(MockResponse().setBody("""{"upload_url":"https://example.test/audio"}"""))
+                    server.enqueue(MockResponse().setBody("""{"id":"job"}"""))
+                    server.enqueue(MockResponse().setResponseCode(503))
+                    server.enqueue(MockResponse().setBody("""{"id":"job","status":"completed","text":"ok"}"""))
+                    val result = client.transcribe(TranscriptionRequest(audio, "model", retry = retry))
+                    result.text shouldBe "ok"
+                    server.takeRequest().method shouldBe "POST"
+                    server.takeRequest().method shouldBe "POST"
+                    server.takeRequest().method shouldBe "GET"
+                    server.takeRequest().method shouldBe "GET"
+                }
+            }
+        } finally {
+            audio.delete()
+        }
+    }
+
+    test("connection-only fallback stays blocked after an accepted job loses its server") {
+        val audio = createTempFile(suffix = ".wav").toFile()
+        try {
+            MockWebServer().use { server ->
+                val client = OpenAiCompatibleClient(
+                    ProviderConfig(
+                        server.url("/").toString(), "test",
+                        transcriptionApi = TranscriptionApi.ASSEMBLYAI_ASYNC, handOverUnreachable = true,
+                    ),
+                )
+                server.enqueue(MockResponse().setBody("""{"upload_url":"https://example.test/audio"}"""))
+                server.enqueue(MockResponse().setBody("""{"id":"job"}"""))
+                server.enqueue(MockResponse().setResponseCode(503))
+                val retries = mutableListOf<Int>()
+                val failure = shouldThrow<DictateApiException> {
+                    client.transcribe(TranscriptionRequest(audio, "model")) {
+                        retries += it
+                        if (it == 2) server.shutdown()
+                    }
+                }
+                retries shouldBe listOf(2, 3)
+                failure.kind shouldBe DictateApiException.Kind.NETWORK
+                failure.transcriptionJobAccepted shouldBe true
+                failure.isConnectFailure shouldBe false
+                failure.isProviderOutage shouldBe false
+                server.requestCount shouldBe 3
+            }
+        } finally {
+            audio.delete()
+        }
+    }
+
+    test("bilingual outage handover and single multipart attempt skip application retries") {
+        val audio = createTempFile(suffix = ".wav").toFile()
+        try {
+            MockWebServer().use { server ->
+                val gemini = geminiClient(server)
+                val whisper = OpenAiCompatibleClient(
+                    ProviderConfig(baseUrl = server.url("/openai/v1/").toString(), apiKey = "test"),
+                )
+                // A second upload for either leg immediately fails the test instead of waiting
+                // for the mock server to receive another response to send.
+                for (status in listOf(500, 502, 503, 504)) {
+                    server.enqueue(MockResponse().setResponseCode(status).setHeader("Retry-After", "0"))
+                    server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+                }
+                server.enqueue(MockResponse().setResponseCode(401))
+                for (status in listOf(500, 502, 503, 504)) {
+                    val primary = TranscriptionRequest(
+                        audio, "gemini-transcribe-1", bilingualVerbatim = true,
+                        retry = TranscriptionRetry.HAND_OVER_OUTAGE,
+                    )
+                    val secondary = TranscriptionRequest(
+                        audio, "whisper-large-v3", language = "en", prompt = "style",
+                        retry = TranscriptionRetry.SINGLE_ATTEMPT,
+                    )
+                    val retries = mutableListOf<Int>()
+                    val failure = shouldThrow<DictateApiException> { gemini.transcribe(primary) { retries += it } }
+                    failure.isProviderOutage shouldBe true
+                    failure.httpStatus shouldBe status
+                    shouldThrow<DictateApiException> { whisper.transcribe(secondary) { retries += it } }
+                        .httpStatus shouldBe 503
+                    retries shouldBe emptyList()
+                    server.takeRequest().path shouldBe "/v1beta/interactions"
+                    val upload = server.takeRequest()
+                    upload.path shouldBe "/openai/v1/audio/transcriptions"
+                    val body = upload.body.readUtf8()
+                    body shouldContain "whisper-large-v3"
+                    body shouldContain "style"
+                    body shouldNotContain "gemini"
+                }
+                server.requestCount shouldBe 8
+            }
+        } finally {
+            audio.delete()
+        }
+    }
 
     test("bilingual Gemini dictation sends verbatim with both hints even with a fixed keyboard language") {
         val audio = createTempFile(suffix = ".wav").toFile()
