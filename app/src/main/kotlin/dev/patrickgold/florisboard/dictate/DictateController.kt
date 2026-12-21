@@ -1655,12 +1655,15 @@ object DictateController {
         val startRequestedAt = SystemClock.elapsedRealtime()
         // Do not block microphone startup on accessibility. A late or missing check denies fallback.
         val selected = prefs.dictate.transcriptionFallbackId.get()
-        fallbackCapture = if (BuildConfig.FLAVOR == "custom" && selected.isNotEmpty() &&
-            selected != ProviderRegistry.LOCAL.id && !livePromptArmed && seedAccumulatedMs == 0L &&
+        val cleanup = selectiveCleanupEnabled()
+        val cloudSelected = selected.isNotEmpty() && selected != ProviderRegistry.LOCAL.id
+        fallbackCapture = if (BuildConfig.FLAVOR == "custom" && (cloudSelected || cleanup) &&
+            !livePromptArmed && seedAccumulatedMs == 0L &&
             carryOverAudio == null && outputTarget != OutputTarget.RECOGNITION_SERVICE
         ) {
             FallbackCapture(
                 outputTarget, prefs.dictate.providerAccounts.get().getOrEmpty(selected), prefs.dictate.outageFallbackId.get(),
+                cleanupEnabled = cleanup,
             ).also { capture ->
                 scope.launch {
                     capture.startAllowed = !isSensitiveDictationField(appContext, unknownSensitive = true)
@@ -2115,6 +2118,8 @@ object DictateController {
         val initialTarget = outputTarget
         val cloud = fallbackId?.takeUnless { it == ProviderRegistry.LOCAL.id }
             ?.let { prefs.dictate.providerAccounts.get().getOrEmpty(it) }
+        val cleanupEligible = fresh?.cleanupEnabled == true && !live &&
+            (bilingualVerbatim || fallbackCheck?.verbatim == true) && selectiveCleanupEnabled()
         val guarded = cloud != null && fresh != null && gate && !live &&
             !prefs.dictate.longformMode.get().isEnabled && (bilingualVerbatim ||
                 fresh.allowsOutage(prefs.dictate.outageFallbackId.get()))
@@ -2173,7 +2178,7 @@ object DictateController {
                 unwinding?.join()
                 // Asked once, before anything leaves the phone, and by the field the dictation is for. A stop
                 // comes later, often from another app (#437), and the history rows below are decided now too.
-                sensitiveField = isSensitiveDictationField(appContext, unknownSensitive = guarded || fallbackCheck != null)
+                sensitiveField = isSensitiveDictationField(appContext, unknownSensitive = guarded || fallbackCheck != null || cleanupEligible)
                 if (handover != null && !fallbackStillAllowed(handover.check, sensitiveField)) {
                     throw handover.error
                 }
@@ -2477,6 +2482,7 @@ object DictateController {
                     live,
                     alreadyFormatted = chatAudio,
                     bilingualVerbatim = bilingualVerbatim || fallbackCheck?.verbatim == true,
+                    cleanupTarget = initialTarget.takeIf { cleanupEligible && !sensitiveField && handover?.sensitive != true },
                     capture = capture,
                     latencyTrace = latencyTrace,
                     handedOver = handedOver,
@@ -2512,7 +2518,7 @@ object DictateController {
                     appContext, h.audio, recordedSeconds, gate = false,
                     isReplay = isReplay, source = source, replayHistoryId = replayHistoryId,
                     adoptHistoryId = pendingHistoryId, latencyTrace = latencyTrace, handedOver = handedOver,
-                    handover = h,
+                    handover = h, fresh = fresh,
                 )
             } catch (e: DictateApiException) {
                 outcome = "apiError"
@@ -2619,6 +2625,7 @@ object DictateController {
         live: Boolean,
         alreadyFormatted: Boolean,
         bilingualVerbatim: Boolean = false,
+        cleanupTarget: OutputTarget? = null,
         finalizeViaComposing: Boolean = false,
         capture: HistoryCapture? = null,
         latencyTrace: BatchLatencyTrace? = null,
@@ -2676,6 +2683,8 @@ object DictateController {
             // the rewording pass (single-call multimodal #130 already returns finished text) except for
             // the automatic snippets, which the single call leaves out.
             val processed = when {
+                bilingualVerbatim && cleanupTarget != null && _pendingPrompts.value.isEmpty() ->
+                    selectiveCleanup(appContext, text, cleanupTarget)
                 bilingualVerbatim -> text
                 alreadyFormatted -> appendAutoApplySnippets(appContext, text)
                 else -> postProcessTranscript(appContext, text)
@@ -5235,6 +5244,31 @@ object DictateController {
         prefs.dictate.rewordingEnabled.get() &&
             (prefs.dictate.autoFormattingEnabled.get() || _prompts.value.any { it.autoApply && it.snippetBody() == null })
 
+    private fun selectiveCleanupEnabled() = BuildConfig.FLAVOR == "custom" &&
+        prefs.dictate.selectiveCleanup.get() && prefs.dictate.geminiBilingualVerbatim.get() &&
+        prefs.dictate.rewordingEnabled.get() && prefs.dictate.rewordingProviderId.get() == ProviderRegistry.GROQ.id
+
+    private suspend fun selectiveCleanup(context: Context, text: String, target: OutputTarget): String {
+        // Ordinary English does not even open the prompt database.
+        if (!SelectiveCleanup.needsCleanup(text) || !selectiveCleanupEnabled()) return text
+        return rewordOrKeep(text) {
+            withTimeoutOrNull(4_000L) {
+                val prompt = withContext(Dispatchers.IO) {
+                    promptsDb(context).getAll().singleOrNull {
+                        it.autoApply && !it.prompt.isNullOrBlank() && it.snippetBody() == null
+                    }
+                } ?: return@withTimeoutOrNull text
+                if (isSensitiveDictationField(context, unknownSensitive = true) || target != outputTarget ||
+                    !selectiveCleanupEnabled() || !rewordingCanRun() || _pendingPrompts.value.isNotEmpty()
+                ) return@withTimeoutOrNull text
+                val content = DictatePromptDefaults.buildRewordingRequest(prompt.prompt.orEmpty(), systemPrompt(), text)
+                _state.value = UiState.Rewording(prompt.name ?: context.getString(R.string.dictate__status_rewording))
+                val result = requestRewordRaw(content, prompt.reasoning, cleanupOnce = true)
+                SelectiveCleanup.validated(text, DictatePromptDefaults.stripTextTags(result))
+            } ?: text
+        }
+    }
+
     /**
      * High-level rewording call: the user message is `instruction [+ system prompt] [+ input]`, in the
      * legacy app's order, with the input framed as the user's text
@@ -5257,6 +5291,7 @@ object DictateController {
     private suspend fun requestRewordRaw(
         userContent: String,
         reasoning: PromptReasoning = PromptReasoning.ACCOUNT,
+        cleanupOnce: Boolean = false,
     ): String {
         val account = rewordingAccount()
         val apiKey = rewordingApiKey()
@@ -5281,12 +5316,14 @@ object DictateController {
         )
         // Reasoning (#141): the account's own setting, unless the prompt asks for a level of its own (#155).
         val reasoningWire = rewordingReasoningWire(account, preset, model, reasoning)
-        val result = client.complete(
-            ChatRequest.ofUser(model, userContent, reasoningEffort = reasoningWire),
-        ).text.trim()
+        val request = ChatRequest.ofUser(model, userContent, reasoningEffort = reasoningWire)
+        val result = if (cleanupOnce) {
+            check(account.providerId == ProviderRegistry.GROQ.id)
+            client.completeCleanupOnce(request)
+        } else client.complete(request)
         // Lifetime statistics (issue #142): every rewording/prompt pass funnels through here.
         DictateStats.recordRewording(prefs)
-        return result
+        return result.text.trim()
     }
 
     /**

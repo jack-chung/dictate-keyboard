@@ -2433,7 +2433,9 @@
     <string name="dictate__skip_silent_title" comment="Setting: skip transcribing recordings that contain no speech">Skip silent recordings</string>
     <string name="dictate__skip_silent_summary" comment="Summary for the skip-silent-recordings setting">Avoid ghost text and wasted API calls on silent audio</string>
     <string name="dictate__gemini_bilingual_title">Gemini verbatim · English and Cantonese</string>
-    <string name="dictate__gemini_bilingual_summary">Select Gemini and enter gemini-transcribe-1 as the transcription model. Regular phone recordings use both language hints regardless of keyboard language. Skips automatic rewording and spoken commands. Excludes live streaming, long-form and file imports.</string>
+    <string name="dictate__gemini_bilingual_summary">Select Gemini and enter gemini-transcribe-1 as the transcription model. Regular phone recordings use both language hints regardless of keyboard language. Spoken commands are skipped. Cleanup is optional. Excludes live streaming, long-form and file imports.</string>
+    <string name="dictate__selective_cleanup_title">Selective cleanup for Gemini verbatim</string>
+    <string name="dictate__selective_cleanup_summary">Send transcript text to Groq once if it contains Chinese characters or “I mean”, including after fallback. Other English skips cleanup. Enable Rewording with Groq and set only your Cantonese cleanup prompt to auto-apply.</string>
     <string name="dictate__fallback_outage_title">Also fall back on temporary server errors</string>
     <string name="dictate__fallback_outage_summary">For fresh phone recordings sent as a batch, try the fallback once. This may upload the same audio a second time. Both providers may charge you.</string>
     <string name="dictate__fallback_language">Fallback language</string>

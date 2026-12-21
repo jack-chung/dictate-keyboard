@@ -8,6 +8,7 @@ internal class FallbackCapture(
     private val target: OutputTarget,
     private val destination: ProviderAccount,
     private val consent: String,
+    val cleanupEnabled: Boolean = false,
 ) {
     var startAllowed = false
 

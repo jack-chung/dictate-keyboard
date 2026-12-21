@@ -39,8 +39,17 @@ uses the Interactions API with verbatim mode, `store=false` and both `en-US`
 and `yue-Hant-HK` hints, regardless of keyboard language. Google may still
 select another language. Google's applicable data-use terms still apply.
 
-The trial skips automatic rewording and spoken command triggers, including
-on fallback. Choose a backup under AI providers → Transcription → Fallback.
+The trial skips spoken commands and defaults to verbatim insertion, including
+after cloud fallback. Under Recording, selective cleanup (#46) can send text
+once to the configured Groq rewording account for fresh non-sensitive bilingual
+dictation containing Han characters or “I mean”. This local heuristic can include
+Chinese names and miss romanized Cantonese. Enable Rewording and set only the
+cleanup prompt to auto-apply. Explicit prompts take precedence. Ordinary English
+skips this call. Uncertain edits, unavailable cleanup or a four-second timeout
+leave the transcription intact. History keeps the raw version when an edit lands
+under the existing retention settings. Disable the switch to restore verbatim mode.
+
+Choose a backup under AI providers → Transcription → Fallback.
 The same provider selection applies when Gemini cannot be reached. Custom phone
 users can also opt in to one fallback attempt for temporary server errors
 (HTTP 500, 502, 503 or 504) across batch providers (#42). Both services may

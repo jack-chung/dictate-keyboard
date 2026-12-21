@@ -36,6 +36,46 @@ import javax.net.ssl.SSLHandshakeException
 import kotlin.io.path.createTempFile
 
 class OpenAiCompatibleClientNetworkTest : FunSpec({
+    test("cleanup posts text to chat completions once") {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"Hi."},"finish_reason":"stop"}]}"""))
+            val client = OpenAiCompatibleClient(
+                ProviderConfig(baseUrl = server.url("/v1/").toString(), apiKey = "test"),
+            )
+            client.completeCleanupOnce(ChatRequest.ofUser("model", "Hi")).text shouldBe "Hi."
+            server.requestCount shouldBe 1
+            val sent = server.takeRequest()
+            sent.path shouldBe "/v1/chat/completions"
+            val body = sent.body.readUtf8()
+            body shouldContain "\"content\":\"Hi\""
+            body shouldNotContain "audio"
+            body shouldNotContain "reasoning_effort"
+        }
+    }
+
+    test("cleanup never resubmits after outage, redirect, reasoning rejection or refusal") {
+        listOf(
+            MockResponse().setResponseCode(503).addHeader("Retry-After", "0"),
+            MockResponse().setResponseCode(302).addHeader("Location", "/other"),
+            MockResponse().setResponseCode(400).setBody("""{"error":{"message":"unsupported reasoning_effort"}}"""),
+            MockResponse().setBody("""{"choices":[{"message":{"refusal":"no","content":"Sorry"}}]}"""),
+            MockResponse().setBody("""{"choices":[{"message":{"content":"partial"},"finish_reason":"length"}]}"""),
+            MockResponse().setBody("""{"choices":[{"message":{"reasoning":"thought"}}]}"""),
+        ).forEach { failure ->
+            MockWebServer().use { server ->
+                server.enqueue(failure)
+                server.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"unexpected"}}]}"""))
+                val client = OpenAiCompatibleClient(
+                    ProviderConfig(baseUrl = server.url("/v1/").toString(), apiKey = "test"),
+                )
+                shouldThrow<DictateApiException> {
+                    client.completeCleanupOnce(ChatRequest.ofUser("model", "Hi", reasoningEffort = "high"))
+                }
+                server.requestCount shouldBe 1
+            }
+        }
+    }
+
     test("batch clients preserve system DNS order and bound only the connect timeout") {
         val client = OpenAiCompatibleClient(
             ProviderConfig(
