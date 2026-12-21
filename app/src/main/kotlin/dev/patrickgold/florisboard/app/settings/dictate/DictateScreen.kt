@@ -459,6 +459,11 @@ fun DictateRecordingScreen() = FlorisScreen {
                 title = stringRes(R.string.dictate__gemini_bilingual_title),
                 summary = stringRes(R.string.dictate__gemini_bilingual_summary),
             )
+            SwitchPreference(
+                prefs.dictate.selectiveCleanup,
+                title = stringRes(R.string.dictate__selective_cleanup_title),
+                summary = stringRes(R.string.dictate__selective_cleanup_summary),
+            )
         }
         // Sibling of the trimmer above (#272): that one removes the pauses, this one shortens the speech
         // itself. The summary carries the saving, and past the tested rate it says what it costs.

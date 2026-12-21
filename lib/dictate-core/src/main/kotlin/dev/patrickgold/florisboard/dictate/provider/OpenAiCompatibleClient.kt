@@ -198,11 +198,26 @@ class OpenAiCompatibleClient(
             ("does not support" in m && ("thinking" in m || "reasoning" in m))
     }
 
-    /**
-     * One request exactly as asked, with none of [complete]'s retries: the provider check reads what an
-     * endpoint does with each reasoning value from here, which [complete] would otherwise smooth over.
-     */
-    internal suspend fun completeOnce(request: ChatRequest): Completion {
+    /** Cleanup sends the transcript at most once and only accepts a complete text answer. */
+    suspend fun completeCleanupOnce(request: ChatRequest): ChatResult {
+        val body = executeForBody(
+            chatHttpRequest(request),
+            retry = TranscriptionRetry.SINGLE_ATTEMPT,
+            retryOnConnectionFailure = false,
+        )
+        val response = decode(ChatCompletionResponseDto.serializer(), body)
+        val choice = response.choices.singleOrNull()
+        val message = choice?.message
+        val text = message?.plainText
+        if (text.isNullOrBlank() || message?.refusal?.let { it != JsonNull } == true ||
+            choice?.finishReason?.let { it != "stop" } == true
+        ) {
+            throw DictateApiException(DictateApiException.Kind.UNKNOWN, "Incomplete or refused cleanup response")
+        }
+        return ChatResult(text, response.usage?.let { TokenUsage(it.promptTokens, it.completionTokens) })
+    }
+
+    private fun chatHttpRequest(request: ChatRequest): Request {
         val dto = ChatCompletionRequestDto(
             model = request.model,
             messages = request.messages.map { MessageDto(it.role.wire, it.content) },
@@ -211,11 +226,19 @@ class OpenAiCompatibleClient(
             reasoningEffort = request.reasoningEffort,
         )
         val payload = json.encodeToString(ChatCompletionRequestDto.serializer(), dto)
-        val httpRequest = Request.Builder()
+        return Request.Builder()
             .url(config.normalizedBaseUrl + "chat/completions")
             .headers(authHeaders())
             .post(payload.toRequestBody(JSON_MEDIA_TYPE))
             .build()
+    }
+
+    /**
+     * One request exactly as asked, with none of [complete]'s retries: the provider check reads what an
+     * endpoint does with each reasoning value from here, which [complete] would otherwise smooth over.
+     */
+    internal suspend fun completeOnce(request: ChatRequest): Completion {
+        val httpRequest = chatHttpRequest(request)
         val body = executeForBody(httpRequest)
         val response = decode(ChatCompletionResponseDto.serializer(), body)
         val choice = response.choices.firstOrNull()
@@ -1574,10 +1597,11 @@ class OpenAiCompatibleClient(
         maxRetries: Int = 3,
         onRetry: (attempt: Int) -> Unit = {},
         diagnosticLabel: String? = null,
-        // Only transcription uploads supply a retry policy. Chat and credential checks leave it null.
+        // Transcription uploads and selective cleanup can opt out of automatic resubmission.
         retry: TranscriptionRetry? = null,
         // Polling and fetching a result are safe to retry even when an upload is single-attempt.
         acceptedJob: Boolean = false,
+        retryOnConnectionFailure: Boolean? = null,
     ): String {
         // OkHttp can replay a POST internally (e.g. a 503 with Retry-After: 0). Keep control
         // over both uploads here, including when a redirect would replay the audio elsewhere.
@@ -1601,7 +1625,7 @@ class OpenAiCompatibleClient(
                 DictateHttpLog.info("$it applicationAttempt=${attempt + 1} started")
             }
             try {
-                return executeOnce(outgoing, controlUploads).also {
+                return executeOnce(outgoing, controlUploads, retryOnConnectionFailure).also {
                     diagnosticLabel?.let { label ->
                         DictateHttpLog.info(
                             "$label applicationAttempt=${attempt + 1} completedMs=${elapsedMillis(startedNanos)}",
@@ -1661,9 +1685,17 @@ class OpenAiCompatibleClient(
      * still be billed even though the UI already returned to idle (issue #192). Throws
      * [DictateApiException] on non-2xx and [IOException] on transport errors.
      */
-    private suspend fun executeOnce(request: Request, controlled: Boolean): String = suspendCancellableCoroutine { cont ->
+    private suspend fun executeOnce(
+        request: Request,
+        controlled: Boolean,
+        retryOnConnectionFailure: Boolean?,
+    ): String = suspendCancellableCoroutine { cont ->
         // A redirect to an unreachable address must not look like an unreachable primary.
-        val transport = if (controlled) client.newBuilder().followRedirects(false).build() else client
+        val transport = if (controlled) {
+            client.newBuilder().followRedirects(false)
+                .retryOnConnectionFailure(retryOnConnectionFailure ?: client.retryOnConnectionFailure)
+                .build()
+        } else client
         val call = transport.newCall(request)
         cont.invokeOnCancellation { runCatching { call.cancel() } }
         call.enqueue(object : Callback {
@@ -1884,7 +1916,10 @@ class OpenAiCompatibleClient(
          */
         val reasoning: JsonElement? = null,
         @SerialName("reasoning_content") val reasoningContent: JsonElement? = null,
+        val refusal: JsonElement? = null,
     ) {
+        val plainText: String? get() = (rawContent as? JsonPrimitive)?.takeIf { it.isString }?.content
+
         /**
          * The answer's text. A plain string almost everywhere, but Mistral's models answer with a list of
          * parts once they think: `[{type:"thinking", thinking:[…]}, {type:"text", text:"…"}]` (provider check,

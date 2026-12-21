@@ -468,6 +468,10 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
             key = "dictate__skip_silent_recordings",
             default = true,
         )
+        val selectiveCleanup = boolean(
+            key = "dictate__selective_cleanup",
+            default = false,
+        )
         val geminiBilingualVerbatim = boolean(
             key = "dictate__gemini_bilingual_verbatim",
             default = false,
