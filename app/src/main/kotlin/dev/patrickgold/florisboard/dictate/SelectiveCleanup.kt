@@ -37,7 +37,7 @@ internal object SelectiveCleanup {
         val match = cue.findAll(original).singleOrNull() ?: return original
         if (quotes.containsMatchIn(original)) return original
         val before = original.substring(0, match.range.first).trimEnd(' ', ',', '，', '—', '-')
-        val after = original.substring(match.range.last + 1).trimStart(' ', ',', '，', '—', '-')
+        val after = original.substring(match.range.last + 1).trimStart(' ', ',', '，')
         for (pattern in alternatives) {
             val old = pattern.findAll(before).lastOrNull() ?: continue
             if (old.range.last != before.lastIndex) continue

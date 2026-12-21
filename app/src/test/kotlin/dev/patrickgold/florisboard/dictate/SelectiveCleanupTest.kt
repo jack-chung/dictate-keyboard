@@ -59,6 +59,7 @@ class SelectiveCleanupTest : FunSpec({
     test("keep quantities, identifiers and Cantonese prohibitions intact") {
         listOf(
             "Set -5, I mean 6" to "Set -6",
+            "Set 5, I mean -6" to "Set 6",
             "Use v1, I mean 2" to "Use v2",
             "要.5升" to "要5升",
             "你咪去呀" to "你要去呀",
