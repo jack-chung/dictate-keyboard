@@ -1,0 +1,20 @@
+<resources>
+    <string name="diagnostics_title">Transcription errors</string>
+    <string name="diagnostics_summary">Recent provider problems and fallback results</string>
+    <string name="diagnostics_privacy">Latest %1$d events on this phone only. No audio, transcripts or account details.</string>
+    <string name="diagnostics_empty">No errors recorded.</string>
+    <string name="diagnostics_unavailable">Could not read or update diagnostics. Check available storage or clear these events.</string>
+    <string name="diagnostics_other">Other provider</string>
+    <string name="diagnostics_local">On device</string>
+    <string name="diagnostics_fallback">Fallback · %1$s</string>
+    <string name="diagnostics_answered">Fallback returned a transcript.</string>
+    <string name="diagnostics_network">Network error. Check your connection, VPN or proxy.</string>
+    <string name="diagnostics_timeout">Request timed out. Check your connection or try again later.</string>
+    <string name="diagnostics_server">Provider error. Try again later or switch providers.</string>
+    <string name="diagnostics_quota">Quota, rate or billing limit. Wait before retrying or check your provider account.</string>
+    <string name="diagnostics_key">Access denied. Check your API key and permissions.</string>
+    <string name="diagnostics_model">Model unavailable. Check model access or choose another model.</string>
+    <string name="diagnostics_size">Request too large. Try a shorter recording.</string>
+    <string name="diagnostics_format">Unsupported format. Check the provider and model settings.</string>
+    <string name="diagnostics_unknown">Transcription failed. Check provider settings or try again later.</string>
+</resources>
