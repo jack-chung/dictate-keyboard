@@ -15,7 +15,7 @@ namespace (`net.devemperor.dictate.wear`); no application logic or protocol is f
 | Release variant | Application ID | App / keyboard label | Version name / code |
 | --- | --- | --- | --- |
 | Original phone | net.devemperor.dictate | Dictate / Dictate | 6.5.1 / 144 |
-| Custom phone | net.devemperor.dictate.jack | Dictate Custom / Dictate Custom | 6.5.1-jack.1 / 144 |
+| Custom phone | net.devemperor.dictate.jack | Dictate Custom / Dictate Custom | 6.5.1-jack.2 / 145 |
 | Original watch | net.devemperor.dictate | Dictate / Dictate (Wear) | 6.5.1-w4 / 100148 |
 | Custom watch | net.devemperor.dictate.jack | Dictate Custom / Dictate Custom | 6.5.1-jack.1 / 144 |
 
@@ -23,14 +23,10 @@ The original watch retains its existing Play version formula:
 `projectVersionCode + 100000 + wearRevision`, with wearRevision = 4, and its `-w4`
 name. Custom Wear uses `custom-version.properties`, without that upstream band.
 It defaults to the same `versionCode` / `versionName` as the custom phone. Optional
-`wearVersionCode` / `wearVersionName` entries override only the watch. For example,
-a watch-only release can set those to 145 / 6.5.1-jack.2 while leaving phone values
-at 144 / 6.5.1-jack.1. To release only the phone later, pin the watch's two overrides
-before changing the common values. Each installed package on each device requires
-monotonically increasing codes. No override is set for this candidate.
-The shared code 144 is for separate APK installation. If both form factors
-are later uploaded to one Play listing, allocate distinct codes using the watch
-overrides; the original module already uses its separate band for that Play constraint.
+`wearVersionCode` / `wearVersionName` entries override only the watch.
+This phone-only update pins Wear to 144 / 6.5.1-jack.1. Increase the version code
+for the relevant device on each release. If both form factors share a Play
+listing, keep the codes distinct across devices.
 
 The custom watch overrides both app and IME labels in the default and
 Traditional Chinese (Taiwan) resources. When upstream adds a localized label,
@@ -191,7 +187,7 @@ builds both identities; use module-qualified flavor tasks when collecting artifa
 Custom outputs are `app/build/outputs/apk/custom/release/app-custom-release-unsigned.apk`
 and `wear/build/outputs/apk/custom/release/wear-custom-release-unsigned.apk` without keys.
 Future authorized release filenames should distinguish device and version, e.g.
-`Dictate-Custom-Phone-6.5.1-jack.1-144.apk` and `Dictate-Custom-Wear-6.5.1-jack.1-144.apk`.
+`Dictate-Custom-Phone-6.5.1-jack.2-145.apk` and `Dictate-Custom-Wear-6.5.1-jack.1-144.apk`.
 No release workflow is added and no APK is published by this task. A later publishing
 job must sign both with the existing key and verify ID, version, certificate and
 correct form factor before publishing only those two explicitly selected files.
